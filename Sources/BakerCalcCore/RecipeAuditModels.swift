@@ -1,0 +1,1141 @@
+import Foundation
+
+/// Optimal Gemini 4 models available for recipe auditing and optimization via the Interactions API.
+public enum GeminiAuditModel: String, CaseIterable, Identifiable, Codable, Sendable {
+    case neon = "gemini-4-neon"
+    case hydrogen = "gemini-4-hydrogen"
+    case carbon = "gemini-4-carbon"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .neon: return "Gemini 4 Neon"
+        case .hydrogen: return "Gemini 4 Hydrogen"
+        case .carbon: return "Gemini 4 Carbon"
+        }
+    }
+
+    public var badge: String {
+        switch self {
+        case .neon: return "Recommended"
+        case .hydrogen: return "Fast"
+        case .carbon: return "Deepest"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .neon: return "Frontier intelligence with fast end-to-end analysis"
+        case .hydrogen: return "Fast, balanced everyday recipe checks"
+        case .carbon: return "Strongest frontier reasoning for complex formula audits"
+        }
+    }
+
+    /// Optimal thinking level for recipe auditing on each Gemini 4 model.
+    public var auditThinkingLevel: String {
+        switch self {
+        case .neon: return "medium"
+        case .hydrogen: return "medium"
+        case .carbon: return "medium"
+        }
+    }
+
+    /// Optimal thinking level for conversational follow-up questions.
+    public var followUpThinkingLevel: String {
+        switch self {
+        case .neon: return "medium"
+        case .hydrogen: return "low"
+        case .carbon: return "medium"
+        }
+    }
+}
+
+/// Optional home baking environment, flour composition, equipment, and goals provided by the baker.
+/// Mirrors Sections 1–4 of `resources/prompts/user-prompt.md` and serves as first-class recipe metadata.
+public struct BakingContext: Codable, Equatable, Sendable {
+    // Section 1: Formula specifics not captured by raw weights
+    public var flourBlend: [RecipeFlourComponent]
+    public var flourDescription: String
+    public var waterTemperatureC: String
+    public var levainState: String
+
+    // Section 2: Home Environment & Equipment
+    public var ambientTempC: String
+    public var coldRetardTempC: String
+    public var proofingVessel: String
+    public var bakingSetup: String
+
+    // Section 3: Goals & Constraints
+    public var targetCrumb: String
+    public var targetCrust: String
+    public var flavorProfile: String
+    public var scheduleConstraints: String
+
+    // Section 4: Specific Questions (optional per-audit question)
+    public var specificQuestions: String
+
+    public init(
+        flourBlend: [RecipeFlourComponent] = [],
+        flourDescription: String = "",
+        waterTemperatureC: String = "",
+        levainState: String = "",
+        ambientTempC: String = "",
+        coldRetardTempC: String = "",
+        proofingVessel: String = "",
+        bakingSetup: String = "",
+        targetCrumb: String = "",
+        targetCrust: String = "",
+        flavorProfile: String = "",
+        scheduleConstraints: String = "",
+        specificQuestions: String = ""
+    ) {
+        self.flourBlend = flourBlend
+        self.flourDescription = flourDescription
+        self.waterTemperatureC = waterTemperatureC
+        self.levainState = levainState
+        self.ambientTempC = ambientTempC
+        self.coldRetardTempC = coldRetardTempC
+        self.proofingVessel = proofingVessel
+        self.bakingSetup = bakingSetup
+        self.targetCrumb = targetCrumb
+        self.targetCrust = targetCrust
+        self.flavorProfile = flavorProfile
+        self.scheduleConstraints = scheduleConstraints
+        self.specificQuestions = specificQuestions
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case flourBlend
+        case flourDescription
+        case waterTemperatureC
+        case levainState
+        case ambientTempC
+        case coldRetardTempC
+        case proofingVessel
+        case bakingSetup
+        case targetCrumb
+        case targetCrust
+        case flavorProfile
+        case scheduleConstraints
+        case specificQuestions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.flourBlend = try c.decodeIfPresent([RecipeFlourComponent].self, forKey: .flourBlend) ?? []
+        self.flourDescription = try c.decodeIfPresent(String.self, forKey: .flourDescription) ?? ""
+        self.waterTemperatureC = try c.decodeIfPresent(String.self, forKey: .waterTemperatureC) ?? ""
+        self.levainState = try c.decodeIfPresent(String.self, forKey: .levainState) ?? ""
+        self.ambientTempC = try c.decodeIfPresent(String.self, forKey: .ambientTempC) ?? ""
+        self.coldRetardTempC = try c.decodeIfPresent(String.self, forKey: .coldRetardTempC) ?? ""
+        self.proofingVessel = try c.decodeIfPresent(String.self, forKey: .proofingVessel) ?? ""
+        self.bakingSetup = try c.decodeIfPresent(String.self, forKey: .bakingSetup) ?? ""
+        self.targetCrumb = try c.decodeIfPresent(String.self, forKey: .targetCrumb) ?? ""
+        self.targetCrust = try c.decodeIfPresent(String.self, forKey: .targetCrust) ?? ""
+        self.flavorProfile = try c.decodeIfPresent(String.self, forKey: .flavorProfile) ?? ""
+        self.scheduleConstraints = try c.decodeIfPresent(String.self, forKey: .scheduleConstraints) ?? ""
+        self.specificQuestions = try c.decodeIfPresent(String.self, forKey: .specificQuestions) ?? ""
+    }
+
+    private static func isFilled(_ s: String) -> Bool {
+        !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// True when either structured database flour(s) or a free-text flour description is provided.
+    public var hasFlourInfo: Bool {
+        !flourBlend.isEmpty || Self.isFilled(flourDescription)
+    }
+
+    /// Aggregate weighted technical properties across selected database flours.
+    public var flourBlendMetrics: FlourBlendMetrics {
+        FlourBlendMetrics.compute(for: flourBlend)
+    }
+
+    /// Concise display description combining selected database flours and any custom flour notes.
+    public var effectiveFlourDescription: String {
+        let blendText = flourBlendMetrics.conciseSummary
+        let notesText = flourDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !blendText.isEmpty && !notesText.isEmpty {
+            return "\(blendText) — \(notesText)"
+        }
+        return !blendText.isEmpty ? blendText : notesText
+    }
+
+    /// Number of populated fields in Section 2 (Home Environment & Equipment): 0...4
+    public var environmentFilledCount: Int {
+        [ambientTempC, coldRetardTempC, proofingVessel, bakingSetup].filter(Self.isFilled).count
+    }
+
+    /// Number of populated fields in Section 3 (Goals & Constraints): 0...4
+    public var goalsFilledCount: Int {
+        [targetCrumb, targetCrust, flavorProfile, scheduleConstraints].filter(Self.isFilled).count
+    }
+
+    /// Number of populated formula-specific metadata fields (Flour, Water Temp, Levain State): 0...3
+    public var formulaMetadataFilledCount: Int {
+        (hasFlourInfo ? 1 : 0) + [waterTemperatureC, levainState].filter(Self.isFilled).count
+    }
+
+    /// Total populated fields across Sections 2 & 3 (0...8).
+    public var envAndGoalsFilledCount: Int {
+        environmentFilledCount + goalsFilledCount
+    }
+
+    public static let envAndGoalsTotalCount: Int = 8
+
+    public var filledFieldCount: Int {
+        formulaMetadataFilledCount + environmentFilledCount + goalsFilledCount + (Self.isFilled(specificQuestions) ? 1 : 0)
+    }
+
+    /// Readiness fraction (0.0...1.0) across the core metadata fields (Flour + Section 2 + Section 3 = 9 fields).
+    public var aiReadinessFraction: Double {
+        let filled = (hasFlourInfo ? 1 : 0) + environmentFilledCount + goalsFilledCount
+        return Double(filled) / 9.0
+    }
+
+    /// High-impact fermentation & baking variables that are still blank.
+    public var missingCriticalFields: [String] {
+        var missing: [String] = []
+        if !Self.isFilled(ambientTempC) { missing.append("Ambient Room Temp") }
+        if !Self.isFilled(coldRetardTempC) { missing.append("Cold Retard Temp") }
+        if !hasFlourInfo { missing.append("Flour Blend / Protein %") }
+        if !Self.isFilled(bakingSetup) { missing.append("Baking Setup") }
+        if !Self.isFilled(targetCrumb) { missing.append("Target Crumb") }
+        if !Self.isFilled(targetCrust) { missing.append("Target Crust") }
+        if !Self.isFilled(flavorProfile) { missing.append("Flavor Profile") }
+        return missing
+    }
+
+    /// True when the highest-impact temperature variables (ambient + cold retard) are both known.
+    public var hasCoreTemperatures: Bool {
+        Self.isFilled(ambientTempC) && Self.isFilled(coldRetardTempC)
+    }
+
+    /// Normalizes a Celsius temperature string (e.g. `"21"` -> `"21°C"`, `"4°C fridge"` -> `"4°C fridge"`).
+    public static func formatTemperatureDisplay(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.contains("°") || trimmed.lowercased().contains("c") || trimmed.lowercased().contains("f") {
+            return trimmed
+        }
+        return "\(trimmed)°C"
+    }
+
+    /// Applies recipe-specific defaults (flour, levain state, target crumb/crust/flavor) while preserving
+    /// the baker's home kitchen environment (ambient temp, fridge temp, proofing vessel, baking setup).
+    public mutating func applyRecipeMetadataDefaults(from defaults: BakingContext) {
+        if !defaults.flourBlend.isEmpty { flourBlend = defaults.flourBlend }
+        if Self.isFilled(defaults.flourDescription) { flourDescription = defaults.flourDescription }
+        if Self.isFilled(defaults.waterTemperatureC) { waterTemperatureC = defaults.waterTemperatureC }
+        if Self.isFilled(defaults.levainState) { levainState = defaults.levainState }
+        if Self.isFilled(defaults.targetCrumb) { targetCrumb = defaults.targetCrumb }
+        if Self.isFilled(defaults.targetCrust) { targetCrust = defaults.targetCrust }
+        if Self.isFilled(defaults.flavorProfile) { flavorProfile = defaults.flavorProfile }
+        if Self.isFilled(defaults.scheduleConstraints) { scheduleConstraints = defaults.scheduleConstraints }
+    }
+
+    /// Replaces all recipe-specific metadata fields (flour, water temp, levain state, goals/schedule)
+    /// while preserving the baker's home kitchen environment (Section 2).
+    public mutating func replaceRecipeMetadata(from metadata: BakingContext) {
+        flourBlend = metadata.flourBlend
+        flourDescription = metadata.flourDescription
+        waterTemperatureC = metadata.waterTemperatureC
+        levainState = metadata.levainState
+        targetCrumb = metadata.targetCrumb
+        targetCrust = metadata.targetCrust
+        flavorProfile = metadata.flavorProfile
+        scheduleConstraints = metadata.scheduleConstraints
+        specificQuestions = ""
+    }
+
+    /// Returns a copy containing only recipe-specific metadata (Section 1 extra + Section 3),
+    /// excluding Section 2 home kitchen environment and transient AI questions.
+    public var recipeMetadataOnly: BakingContext {
+        BakingContext(
+            flourBlend: flourBlend,
+            flourDescription: flourDescription,
+            waterTemperatureC: waterTemperatureC,
+            levainState: levainState,
+            targetCrumb: targetCrumb,
+            targetCrust: targetCrust,
+            flavorProfile: flavorProfile,
+            scheduleConstraints: scheduleConstraints
+        )
+    }
+}
+
+/// Persisted kitchen environment profile (Section 2) that can be saved once and reused across recipes.
+public struct KitchenEnvironmentProfile: Codable, Equatable, Sendable {
+    public var ambientTempC: String
+    public var coldRetardTempC: String
+    public var proofingVessel: String
+    public var bakingSetup: String
+
+    public init(
+        ambientTempC: String = "",
+        coldRetardTempC: String = "",
+        proofingVessel: String = "",
+        bakingSetup: String = ""
+    ) {
+        self.ambientTempC = ambientTempC
+        self.coldRetardTempC = coldRetardTempC
+        self.proofingVessel = proofingVessel
+        self.bakingSetup = bakingSetup
+    }
+
+    public init(from context: BakingContext) {
+        self.ambientTempC = context.ambientTempC
+        self.coldRetardTempC = context.coldRetardTempC
+        self.proofingVessel = context.proofingVessel
+        self.bakingSetup = context.bakingSetup
+    }
+
+    public func apply(to context: inout BakingContext) {
+        context.ambientTempC = ambientTempC
+        context.coldRetardTempC = coldRetardTempC
+        context.proofingVessel = proofingVessel
+        context.bakingSetup = bakingSetup
+    }
+}
+
+// MARK: - Structured AI Audit Report
+
+public enum ViabilityRating: String, Codable, Equatable, Sendable {
+    case optimal
+    case viableWithTweaks = "viable_with_tweaks"
+    case needsAdjustment = "needs_adjustment"
+    case highRisk = "high_risk"
+
+    public var displayLabel: String {
+        switch self {
+        case .optimal: return "Optimal Formula"
+        case .viableWithTweaks: return "Viable with Tweaks"
+        case .needsAdjustment: return "Needs Adjustment"
+        case .highRisk: return "High Risk"
+        }
+    }
+}
+
+public struct AuditVerdict: Codable, Equatable, Sendable {
+    public let summary: String
+    public let viability: ViabilityRating
+    public let mathChecksOut: Bool
+    public let mathVerificationNote: String
+    public let biggestRisk: String
+
+    public init(
+        summary: String,
+        viability: ViabilityRating,
+        mathChecksOut: Bool,
+        mathVerificationNote: String,
+        biggestRisk: String
+    ) {
+        self.summary = summary
+        self.viability = viability
+        self.mathChecksOut = mathChecksOut
+        self.mathVerificationNote = mathVerificationNote
+        self.biggestRisk = biggestRisk
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case summary
+        case viability
+        case mathChecksOut = "math_checks_out"
+        case mathVerificationNote = "math_verification_note"
+        case biggestRisk = "biggest_risk"
+    }
+}
+
+public enum BenchmarkStatus: String, Codable, Equatable, Sendable {
+    case onTarget = "on_target"
+    case caution
+    case outlier
+
+    public var displayLabel: String {
+        switch self {
+        case .onTarget: return "On Target"
+        case .caution: return "Watch"
+        case .outlier: return "Outlier"
+        }
+    }
+}
+
+public struct BenchmarkComparison: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(metric)-\(submittedValue)" }
+
+    public let metric: String
+    public let submittedValue: String
+    public let benchmarkRange: String
+    public let referenceSource: String
+    public let status: BenchmarkStatus
+    public let note: String
+
+    public init(
+        metric: String,
+        submittedValue: String,
+        benchmarkRange: String,
+        referenceSource: String,
+        status: BenchmarkStatus,
+        note: String
+    ) {
+        self.metric = metric
+        self.submittedValue = submittedValue
+        self.benchmarkRange = benchmarkRange
+        self.referenceSource = referenceSource
+        self.status = status
+        self.note = note
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case metric
+        case submittedValue = "submitted_value"
+        case benchmarkRange = "benchmark_range"
+        case referenceSource = "reference_source"
+        case status
+        case note
+    }
+}
+
+public enum RecommendationPriority: String, Codable, Equatable, Sendable {
+    case high
+    case medium
+    case low
+
+    public var displayLabel: String {
+        switch self {
+        case .high: return "HIGH PRIORITY"
+        case .medium: return "MEDIUM"
+        case .low: return "FINE-TUNE"
+        }
+    }
+
+    public var sortRank: Int {
+        switch self {
+        case .high: return 0
+        case .medium: return 1
+        case .low: return 2
+        }
+    }
+}
+
+/// Optional concrete baker's-percentage adjustments that can be applied directly to BakerCalc in one click.
+public struct FormulaPatch: Codable, Equatable, Sendable {
+    public let summaryLabel: String?
+    public let waterPercent: Double?
+    public let levainPercent: Double?
+    public let levainHydration: Double?
+    public let saltPercent: Double?
+    public let yeastPercent: Double?
+
+    public init(
+        summaryLabel: String? = nil,
+        waterPercent: Double? = nil,
+        levainPercent: Double? = nil,
+        levainHydration: Double? = nil,
+        saltPercent: Double? = nil,
+        yeastPercent: Double? = nil
+    ) {
+        self.summaryLabel = summaryLabel
+        self.waterPercent = waterPercent
+        self.levainPercent = levainPercent
+        self.levainHydration = levainHydration
+        self.saltPercent = saltPercent
+        self.yeastPercent = yeastPercent
+    }
+
+    public var hasChanges: Bool {
+        waterPercent != nil || levainPercent != nil || levainHydration != nil || saltPercent != nil || yeastPercent != nil
+    }
+
+    public var autoSummary: String {
+        if let label = summaryLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+            return label
+        }
+        var parts: [String] = []
+        if let w = waterPercent { parts.append("Hydration \(WeightRoundingMode.formatPercent(w))") }
+        if let l = levainPercent { parts.append("Levain \(WeightRoundingMode.formatPercent(l))") }
+        if let lh = levainHydration { parts.append("Levain Hydr. \(WeightRoundingMode.formatPercent(lh))") }
+        if let s = saltPercent { parts.append("Salt \(WeightRoundingMode.formatPercent(s, isMicroIngredient: true))") }
+        if let y = yeastPercent { parts.append("Yeast \(WeightRoundingMode.formatPercent(y, isMicroIngredient: true))") }
+        return parts.joined(separator: " · ")
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case summaryLabel = "summary_label"
+        case waterPercent = "water_percent"
+        case levainPercent = "levain_percent"
+        case levainHydration = "levain_hydration"
+        case saltPercent = "salt_percent"
+        case yeastPercent = "yeast_percent"
+    }
+}
+
+public struct AuditRecommendation: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(priority.rawValue)-\(category)-\(title)" }
+
+    public let priority: RecommendationPriority
+    public let category: String
+    public let title: String
+    public let whyItMatters: String
+    public let actionableAlternative: String
+    public let formulaPatch: FormulaPatch?
+
+    public init(
+        priority: RecommendationPriority,
+        category: String,
+        title: String,
+        whyItMatters: String,
+        actionableAlternative: String,
+        formulaPatch: FormulaPatch? = nil
+    ) {
+        self.priority = priority
+        self.category = category
+        self.title = title
+        self.whyItMatters = whyItMatters
+        self.actionableAlternative = actionableAlternative
+        self.formulaPatch = formulaPatch
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case priority
+        case category
+        case title
+        case whyItMatters = "why_it_matters"
+        case actionableAlternative = "actionable_alternative"
+        case formulaPatch = "formula_patch"
+    }
+}
+
+public struct MissingVariableAssumption: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { variable }
+
+    public let variable: String
+    public let assumedValue: String
+    public let impactIfDifferent: String
+
+    public init(variable: String, assumedValue: String, impactIfDifferent: String) {
+        self.variable = variable
+        self.assumedValue = assumedValue
+        self.impactIfDifferent = impactIfDifferent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case variable
+        case assumedValue = "assumed_value"
+        case impactIfDifferent = "impact_if_different"
+    }
+}
+
+/// A single formal baking step/phase in revised baker's notes (e.g., Autolyse, Mix, Bulk Fermentation, Bake).
+public struct BakingProcessStep: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { "\(phase)-\(instruction)" }
+
+    public let phase: String
+    public let instruction: String
+
+    public init(phase: String, instruction: String) {
+        self.phase = phase
+        self.instruction = instruction
+    }
+
+    /// Formats ordered baking steps into clean, numbered multi-line plain text
+    /// suitable for Baker's Notes, recipe saving, and A5 bench-sheet printing.
+    public static func formatAsPlainText(_ steps: [BakingProcessStep]) -> String {
+        let cleaned: [(phase: String, instruction: String)] = steps.compactMap { step in
+            let p = cleanPhaseTitle(step.phase)
+            let inst = cleanInstruction(step.instruction)
+            guard !inst.isEmpty else { return nil }
+            return (p, inst)
+        }
+        guard !cleaned.isEmpty else { return "" }
+        return cleaned.enumerated().map { idx, item in
+            if item.phase.isEmpty {
+                return "\(idx + 1). \(item.instruction)"
+            }
+            return "\(idx + 1). \(item.phase): \(item.instruction)"
+        }.joined(separator: "\n")
+    }
+
+    /// Formats ordered baking steps as numbered Markdown items with bold phase titles.
+    public static func formatAsMarkdown(_ steps: [BakingProcessStep]) -> String {
+        let cleaned: [(phase: String, instruction: String)] = steps.compactMap { step in
+            let p = cleanPhaseTitle(step.phase)
+            let inst = cleanInstruction(step.instruction)
+            guard !inst.isEmpty else { return nil }
+            return (p, inst)
+        }
+        guard !cleaned.isEmpty else { return "" }
+        return cleaned.enumerated().map { idx, item in
+            if item.phase.isEmpty {
+                return "\(idx + 1). \(item.instruction)"
+            }
+            return "\(idx + 1). **\(item.phase):** \(item.instruction)"
+        }.joined(separator: "\n")
+    }
+
+    /// Attempts to parse numbered/structured phase lines (e.g. `1. Autolyse: ...` or `- **Mix:** ...`)
+    /// from plain-text baker's notes. Returns `nil` for ordinary free-form prose paragraphs.
+    public static func parse(from rawNotes: String) -> [BakingProcessStep]? {
+        let lines = rawNotes
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        guard lines.count >= 2 else { return nil }
+
+        var parsed: [BakingProcessStep] = []
+        var phaseMatchedCount = 0
+
+        for line in lines {
+            // Strip leading numbering ("1. ", "1) ") or bullets ("- ", "• ", "* ")
+            var body = line
+            if let range = body.range(of: #"^(?:\d+[\.\)]\s+|[-•*]\s+)"#, options: .regularExpression) {
+                body = String(body[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            } else {
+                // Non-list line -> not a structured step list
+                return nil
+            }
+
+            // Strip surrounding Markdown bold markers around the phase label if present
+            body = body.replacingOccurrences(of: "**", with: "")
+
+            if let colonIndex = body.firstIndex(of: ":") {
+                let rawPhase = String(body[..<colonIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawInstruction = String(body[body.index(after: colonIndex)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawPhase.isEmpty && rawPhase.count <= 42 && !rawInstruction.isEmpty {
+                    phaseMatchedCount += 1
+                    parsed.append(BakingProcessStep(phase: rawPhase, instruction: rawInstruction))
+                    continue
+                }
+            }
+
+            if !body.isEmpty {
+                parsed.append(BakingProcessStep(phase: "", instruction: body))
+            }
+        }
+
+        // Treat as structured formal baking phases only when at least 2 lines have explicit "Phase: instruction"
+        guard parsed.count >= 2, phaseMatchedCount >= 2 else { return nil }
+        return parsed
+    }
+
+    private static func cleanPhaseTitle(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        s = s.replacingOccurrences(of: "**", with: "")
+        if let range = s.range(of: #"^\d+[\.\)]\s*"#, options: .regularExpression) {
+            s = String(s[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        while s.hasSuffix(":") {
+            s.removeLast()
+            s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return s
+    }
+
+    private static func cleanInstruction(_ raw: String) -> String {
+        raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+}
+
+/// Complete structured recipe audit report matching the 5 output sections of `system-prompt.md`.
+public struct RecipeAuditReport: Codable, Equatable, Sendable {
+    public let verdict: AuditVerdict
+    public let benchmarks: [BenchmarkComparison]
+    public let recommendations: [AuditRecommendation]
+    public let missingVariables: [MissingVariableAssumption]
+    public let revisedBakingSteps: [BakingProcessStep]?
+    public let revisedBakersNotes: String?
+
+    public init(
+        verdict: AuditVerdict,
+        benchmarks: [BenchmarkComparison],
+        recommendations: [AuditRecommendation],
+        missingVariables: [MissingVariableAssumption],
+        revisedBakingSteps: [BakingProcessStep]? = nil,
+        revisedBakersNotes: String? = nil
+    ) {
+        self.verdict = verdict
+        self.benchmarks = benchmarks
+        self.recommendations = recommendations
+        self.missingVariables = missingVariables
+        self.revisedBakingSteps = revisedBakingSteps
+        self.revisedBakersNotes = revisedBakersNotes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case verdict
+        case benchmarks
+        case recommendations
+        case missingVariables = "missing_variables"
+        case revisedBakingSteps = "revised_baking_steps"
+        case revisedBakersNotes = "revised_bakers_notes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.verdict = try container.decode(AuditVerdict.self, forKey: .verdict)
+        self.benchmarks = try container.decode([BenchmarkComparison].self, forKey: .benchmarks)
+        self.recommendations = try container.decode([AuditRecommendation].self, forKey: .recommendations)
+        self.missingVariables = try container.decode([MissingVariableAssumption].self, forKey: .missingVariables)
+        self.revisedBakingSteps = try container.decodeIfPresent([BakingProcessStep].self, forKey: .revisedBakingSteps)
+        self.revisedBakersNotes = try container.decodeIfPresent(String.self, forKey: .revisedBakersNotes)
+    }
+
+    public var sortedRecommendations: [AuditRecommendation] {
+        recommendations.sorted { $0.priority.sortRank < $1.priority.sortRank }
+    }
+
+    /// Structured formal baking steps, sourced from `revisedBakingSteps` or parsed from `revisedBakersNotes`.
+    public var effectiveBakingSteps: [BakingProcessStep]? {
+        if let steps = revisedBakingSteps?.filter({ !$0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+           !steps.isEmpty {
+            return steps
+        }
+        if let raw = revisedBakersNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return BakingProcessStep.parse(from: raw)
+        }
+        return nil
+    }
+
+    /// Clean, ready-to-use Baker's Notes text formatted in distinct numbered baking phases whenever available.
+    public var formattedRevisedBakersNotes: String? {
+        if let steps = effectiveBakingSteps {
+            let formatted = BakingProcessStep.formatAsPlainText(steps)
+            return formatted.isEmpty ? nil : formatted
+        }
+        if let raw = revisedBakersNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return raw
+        }
+        return nil
+    }
+
+    /// Exports the structured report to clean, shareable Markdown matching the baker's template.
+    public func toMarkdown(recipeName: String) -> String {
+        var lines: [String] = []
+        lines.append("# AI Recipe Audit: \(recipeName.isEmpty ? "Untitled Formula" : recipeName)")
+        lines.append("")
+        lines.append("## 1. Verdict (\(verdict.viability.displayLabel))")
+        lines.append(verdict.summary)
+        lines.append("")
+        lines.append("- **Baker's Math:** \(verdict.mathChecksOut ? "Verified" : "Discrepancy Flagged") — \(verdict.mathVerificationNote)")
+        lines.append("- **Biggest Risk / Outlier:** \(verdict.biggestRisk)")
+        lines.append("")
+
+        if !benchmarks.isEmpty {
+            lines.append("## 2. Benchmark Comparison")
+            lines.append("| Metric | Your Recipe | Professional Benchmark | Reference | Status |")
+            lines.append("| :--- | :--- | :--- | :--- | :--- |")
+            for row in benchmarks {
+                lines.append("| \(row.metric) | \(row.submittedValue) | \(row.benchmarkRange) | \(row.referenceSource) | \(row.status.displayLabel) |")
+            }
+            lines.append("")
+        }
+
+        if !recommendations.isEmpty {
+            lines.append("## 3. Prioritized Recommendations")
+            for (idx, rec) in sortedRecommendations.enumerated() {
+                lines.append("### \(idx + 1). [\(rec.priority.displayLabel)] \(rec.title) (\(rec.category))")
+                lines.append("- **Why it matters:** \(rec.whyItMatters)")
+                lines.append("- **Actionable adjustment:** \(rec.actionableAlternative)")
+                if let patch = rec.formulaPatch, patch.hasChanges {
+                    lines.append("- **Suggested formula update:** \(patch.autoSummary)")
+                }
+                lines.append("")
+            }
+        }
+
+        if !missingVariables.isEmpty {
+            lines.append("## 4. Missing Variables & Assumptions")
+            for item in missingVariables {
+                lines.append("- **\(item.variable)** (Assumed: \(item.assumedValue)): \(item.impactIfDifferent)")
+            }
+            lines.append("")
+        }
+
+        if let steps = effectiveBakingSteps {
+            lines.append("## 5. Revised Baker's Notes")
+            lines.append(BakingProcessStep.formatAsMarkdown(steps))
+            lines.append("")
+        } else if let notes = revisedBakersNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+            lines.append("## 5. Revised Baker's Notes")
+            lines.append(notes)
+            lines.append("")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    /// Compact summary Markdown (~350-550 tokens) for seeding cross-model follow-up Q&A
+    /// without re-prefilling raw JSON schemas or verbose benchmark prose.
+    public func toCompactSummaryMarkdown(recipeName: String) -> String {
+        var lines: [String] = [
+            "Audit (\(recipeName.isEmpty ? "Recipe" : recipeName)) — \(verdict.viability.displayLabel): \(verdict.summary)",
+            "Biggest risk: \(verdict.biggestRisk)"
+        ]
+        let topRecs = sortedRecommendations.prefix(5)
+        if !topRecs.isEmpty {
+            lines.append("Recommendations:")
+            for rec in topRecs {
+                let patchNote = rec.formulaPatch.flatMap { $0.hasChanges ? " [\($0.autoSummary)]" : nil } ?? ""
+                lines.append("- [\(rec.priority.rawValue)] \(rec.title): \(rec.actionableAlternative)\(patchNote)")
+            }
+        }
+        if let steps = effectiveBakingSteps, !steps.isEmpty {
+            lines.append("Revised Steps:\n" + BakingProcessStep.formatAsPlainText(steps))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// JSON Schema for Gemini Interactions API `response_format` structured output (token-trimmed).
+    public static var jsonSchema: [String: Any] {
+        [
+            "type": "object",
+            "properties": [
+                "verdict": [
+                    "type": "object",
+                    "properties": [
+                        "summary": [
+                            "type": "string",
+                            "description": "2-3 sentence assessment: math validity, overall viability, single biggest risk."
+                        ],
+                        "viability": [
+                            "type": "string",
+                            "enum": ["optimal", "viable_with_tweaks", "needs_adjustment", "high_risk"]
+                        ],
+                        "math_checks_out": ["type": "boolean"],
+                        "math_verification_note": [
+                            "type": "string",
+                            "description": "Concise 1-line check of Total Flour, Total Water, True Hydration %, PFF %, Salt %."
+                        ],
+                        "biggest_risk": [
+                            "type": "string",
+                            "description": "Single biggest technical risk (1 sentence)."
+                        ]
+                    ],
+                    "required": ["summary", "viability", "math_checks_out", "math_verification_note", "biggest_risk"]
+                ],
+                "benchmarks": [
+                    "type": "array",
+                    "description": "5-6 benchmark rows (Hydration, Levain/PFF or Yeast, Salt, Batch Scale, Bulk, Cold Retard).",
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "metric": ["type": "string"],
+                            "submitted_value": ["type": "string"],
+                            "benchmark_range": ["type": "string"],
+                            "reference_source": ["type": "string"],
+                            "status": ["type": "string", "enum": ["on_target", "caution", "outlier"]],
+                            "note": ["type": "string", "description": "Brief comparison note (<=15 words)."]
+                        ],
+                        "required": ["metric", "submitted_value", "benchmark_range", "reference_source", "status", "note"]
+                    ]
+                ],
+                "recommendations": [
+                    "type": "array",
+                    "description": "3-5 prioritized recommendations ordered highest impact first.",
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "priority": ["type": "string", "enum": ["high", "medium", "low"]],
+                            "category": ["type": "string"],
+                            "title": ["type": "string"],
+                            "why_it_matters": ["type": "string", "description": "1-2 sentences of dough physics / fermentation science."],
+                            "actionable_alternative": ["type": "string", "description": "1-2 concrete sentences with exact metric weights (g), °C, and % rise targets."],
+                            "formula_patch": [
+                                "type": ["object", "null"],
+                                "description": "Only when changing BakerCalc formula percentages; include ONLY changed keys. Null otherwise.",
+                                "properties": [
+                                    "summary_label": ["type": ["string", "null"]],
+                                    "water_percent": ["type": ["number", "null"]],
+                                    "levain_percent": ["type": ["number", "null"]],
+                                    "levain_hydration": ["type": ["number", "null"]],
+                                    "salt_percent": ["type": ["number", "null"]],
+                                    "yeast_percent": ["type": ["number", "null"]]
+                                ]
+                            ]
+                        ],
+                        "required": ["priority", "category", "title", "why_it_matters", "actionable_alternative", "formula_patch"]
+                    ]
+                ],
+                "missing_variables": [
+                    "type": "array",
+                    "description": "Critical absent variables only (omit if already provided).",
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "variable": ["type": "string"],
+                            "assumed_value": ["type": "string"],
+                            "impact_if_different": ["type": "string"]
+                        ],
+                        "required": ["variable", "assumed_value", "impact_if_different"]
+                    ]
+                ],
+                "revised_baking_steps": [
+                    "type": ["array", "null"],
+                    "description": "4-7 concise formal baking phases for an A5 bench sheet, or null if no process changes needed.",
+                    "items": [
+                        "type": "object",
+                        "properties": [
+                            "phase": [
+                                "type": "string",
+                                "description": "Clean phase title without numbering/colon (e.g. Autolyse, Mix, Bulk Fermentation, Bake)."
+                            ],
+                            "instruction": [
+                                "type": "string",
+                                "description": "1-2 concrete sentences with metric weights (g), °C, % volume-rise targets, and timing."
+                            ]
+                        ],
+                        "required": ["phase", "instruction"]
+                    ]
+                ]
+            ],
+            "required": ["verdict", "benchmarks", "recommendations", "missing_variables", "revised_baking_steps"]
+        ]
+    }
+}
+
+/// Minimal targeted patch emitted by Stage 3 consistency refinement so BakerCalc updates only
+/// the flagged sections instead of regenerating the entire `RecipeAuditReport` JSON.
+public struct RecipeAuditRefinementPatch: Codable, Equatable, Sendable {
+    public let verdictSummary: String?
+    public let revisedBakingSteps: [BakingProcessStep]?
+
+    public init(verdictSummary: String? = nil, revisedBakingSteps: [BakingProcessStep]? = nil) {
+        self.verdictSummary = verdictSummary
+        self.revisedBakingSteps = revisedBakingSteps
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case verdictSummary = "verdict_summary"
+        case revisedBakingSteps = "revised_baking_steps"
+    }
+
+    /// Merges patched fields into the verified Stage 1 report while preserving math, benchmarks, and recommendations.
+    public func applying(to report: RecipeAuditReport) -> RecipeAuditReport {
+        let updatedSummary = verdictSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mergedVerdict = AuditVerdict(
+            summary: (updatedSummary?.isEmpty == false) ? updatedSummary! : report.verdict.summary,
+            viability: report.verdict.viability,
+            mathChecksOut: report.verdict.mathChecksOut,
+            mathVerificationNote: report.verdict.mathVerificationNote,
+            biggestRisk: report.verdict.biggestRisk
+        )
+        let mergedSteps = (revisedBakingSteps?.isEmpty == false) ? revisedBakingSteps : report.revisedBakingSteps
+        return RecipeAuditReport(
+            verdict: mergedVerdict,
+            benchmarks: report.benchmarks,
+            recommendations: report.recommendations,
+            missingVariables: report.missingVariables,
+            revisedBakingSteps: mergedSteps,
+            revisedBakersNotes: report.revisedBakersNotes
+        )
+    }
+
+    public static func jsonSchema(includeVerdictSummary: Bool, includeRevisedSteps: Bool) -> [String: Any] {
+        var props: [String: Any] = [:]
+        var required: [String] = []
+        if includeVerdictSummary {
+            props["verdict_summary"] = [
+                "type": "string",
+                "description": "Updated 2-3 sentence verdict directly answering the baker's specific questions."
+            ]
+            required.append("verdict_summary")
+        }
+        if includeRevisedSteps {
+            props["revised_baking_steps"] = [
+                "type": "array",
+                "description": "Updated 4-7 ordered formal baking phases reflecting every high-priority recommendation.",
+                "items": [
+                    "type": "object",
+                    "properties": [
+                        "phase": ["type": "string"],
+                        "instruction": ["type": "string"]
+                    ],
+                    "required": ["phase", "instruction"]
+                ]
+            ]
+            required.append("revised_baking_steps")
+        }
+        return [
+            "type": "object",
+            "properties": props,
+            "required": required
+        ]
+    }
+}
+
+// MARK: - Usage & Interaction Metadata
+
+public struct AuditUsageStats: Equatable, Sendable {
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let thoughtTokens: Int
+    public let cachedTokens: Int
+    public let toolUseTokens: Int
+    public let totalTokens: Int
+
+    public init(
+        inputTokens: Int,
+        outputTokens: Int,
+        thoughtTokens: Int,
+        totalTokens: Int,
+        cachedTokens: Int = 0,
+        toolUseTokens: Int = 0
+    ) {
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.thoughtTokens = thoughtTokens
+        self.cachedTokens = cachedTokens
+        self.toolUseTokens = toolUseTokens
+        self.totalTokens = totalTokens
+    }
+
+    /// Uncached input tokens billed at the standard input rate.
+    public var uncachedInputTokens: Int {
+        max(0, inputTokens - cachedTokens)
+    }
+
+    /// Compact human-readable token summary (e.g., `"4,120 tok (1,800 cached)"`).
+    public var compactSummary: String {
+        let base = "\(Self.formatInt(totalTokens)) tok"
+        var badges: [String] = []
+        if cachedTokens > 0 {
+            badges.append("\(Self.formatInt(cachedTokens)) cached")
+        }
+        if toolUseTokens > 0 {
+            badges.append("\(Self.formatInt(toolUseTokens)) tools")
+        }
+        return badges.isEmpty ? base : "\(base) (\(badges.joined(separator: " · ")))"
+    }
+
+    /// Multi-metric breakdown suitable for tooltips and diagnostics.
+    public var detailedBreakdown: String {
+        var parts: [String] = ["Input: \(Self.formatInt(inputTokens))"]
+        if cachedTokens > 0 {
+            let pct = inputTokens > 0 ? Int((Double(cachedTokens) / Double(inputTokens) * 100.0).rounded()) : 0
+            parts.append("Cached: \(Self.formatInt(cachedTokens)) (\(pct)%)")
+        }
+        if toolUseTokens > 0 {
+            parts.append("Tool input: \(Self.formatInt(toolUseTokens))")
+        }
+        if thoughtTokens > 0 {
+            parts.append("Thinking: \(Self.formatInt(thoughtTokens))")
+        }
+        parts.append("Output: \(Self.formatInt(outputTokens))")
+        parts.append("Total: \(Self.formatInt(totalTokens))")
+        return parts.joined(separator: " · ")
+    }
+
+    /// Estimates Standard Paid Tier USD cost for this usage record on the given Gemini model code.
+    public func estimatedCostUSD(forModelCode modelCode: String) -> Double {
+        let rates: (input: Double, output: Double, cached: Double)
+        switch modelCode {
+        case GeminiAuditModel.carbon.rawValue:
+            rates = (4.00, 20.00, 0.20)
+        case GeminiAuditModel.neon.rawValue:
+            rates = (3.00, 15.00, 0.15)
+        case GeminiAuditModel.hydrogen.rawValue:
+            rates = (1.50, 7.50, 0.075)
+        case GeminiSpecializedModel.flashLite:
+            rates = (0.30, 2.50, 0.03)
+        case GeminiSpecializedModel.decision1, "gemini-decision-2":
+            rates = (0.10, 0.00, 0.10)
+        default:
+            rates = (1.50, 7.50, 0.075)
+        }
+
+        let billableUncachedIn = Double(uncachedInputTokens + toolUseTokens)
+        let billableCachedIn = Double(cachedTokens)
+        let billableOut = Double(outputTokens + thoughtTokens)
+        return (billableUncachedIn * rates.input + billableCachedIn * rates.cached + billableOut * rates.output) / 1_000_000.0
+    }
+
+    public static func formatCostUSD(_ usd: Double) -> String {
+        if usd < 0.0005 {
+            return "<$0.001"
+        } else if usd < 0.01 {
+            return String(format: "$%.4f", usd)
+        } else {
+            return String(format: "$%.3f", usd)
+        }
+    }
+
+    private static func formatInt(_ value: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.groupingSeparator = ","
+        return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
+    }
+}
+
+public struct RecipeAuditResult: Equatable, Sendable {
+    public let interactionId: String
+    public let status: String
+    public let model: GeminiAuditModel
+    public let report: RecipeAuditReport
+    public let thoughtSummary: String?
+    public let usage: AuditUsageStats?
+    public let elapsedSeconds: Double
+    public let modelTrace: WorkflowModelTrace
+    public let wasRefinedForConsistency: Bool
+
+    public var isCompleted: Bool {
+        status == "completed" && !interactionId.isEmpty
+    }
+
+    public init(
+        interactionId: String,
+        status: String = "completed",
+        model: GeminiAuditModel,
+        report: RecipeAuditReport,
+        thoughtSummary: String?,
+        usage: AuditUsageStats?,
+        elapsedSeconds: Double,
+        modelTrace: WorkflowModelTrace? = nil,
+        wasRefinedForConsistency: Bool = false
+    ) {
+        self.interactionId = interactionId
+        self.status = status
+        self.model = model
+        self.report = report
+        self.thoughtSummary = thoughtSummary
+        self.usage = usage
+        self.elapsedSeconds = elapsedSeconds
+        self.modelTrace = modelTrace ?? WorkflowModelTrace(stages: [
+            WorkflowStageTrace(stageLabel: "Audit", modelName: model.displayName, modelCode: model.rawValue)
+        ])
+        self.wasRefinedForConsistency = wasRefinedForConsistency
+    }
+}
+
+public struct FollowUpResult: Equatable, Sendable {
+    public let interactionId: String
+    public let status: String
+    public let text: String
+    public let thoughtSummary: String?
+    public let usage: AuditUsageStats?
+    public let model: GeminiAuditModel?
+
+    public var isCompleted: Bool {
+        status == "completed" && !interactionId.isEmpty
+    }
+
+    public init(
+        interactionId: String,
+        status: String = "completed",
+        text: String,
+        thoughtSummary: String?,
+        usage: AuditUsageStats?,
+        model: GeminiAuditModel? = nil
+    ) {
+        self.interactionId = interactionId
+        self.status = status
+        self.text = text
+        self.thoughtSummary = thoughtSummary
+        self.usage = usage
+        self.model = model
+    }
+}
