@@ -4,29 +4,31 @@ import Foundation
 
 extension GeminiInteractionsClient {
 
-    // MARK: - Decisions API (`POST /v1beta/decisions` with `gemini-decision-1`)
+    // MARK: - Decisions API (`POST /v1beta/decisions` with `gemini-decision-2`)
 
     public static func makeDecisionsRequestBody(
         input: String,
-        questions: [String: GeminiDecisionQuestion]
+        questions: [String: GeminiDecisionQuestion],
+        model: String = GeminiSpecializedModel.decision2
     ) -> [String: Any] {
         var encodedQuestions: [String: Any] = [:]
         for (key, question) in questions {
             encodedQuestions[key] = question.toJSONObject()
         }
         return [
-            "model": GeminiSpecializedModel.decision1,
+            "model": model,
             "input": input,
             "questions": encodedQuestions
         ]
     }
 
     /// Evaluates 1–1,000 independent calibrated questions (`noul`, `choice`, `score`) over shared input
-    /// in a single zero-output-token pass via `gemini-decision-1` (`POST /v1beta/decisions`).
+    /// in a single zero-output-token pass via `gemini-decision-2` (`POST /v1beta/decisions`).
     public func evaluateDecisions(
         input: String,
         questions: [String: GeminiDecisionQuestion],
-        apiKey: String
+        apiKey: String,
+        model: String = GeminiSpecializedModel.decision2
     ) async throws -> GeminiDecisionsResponse {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else {
@@ -36,7 +38,7 @@ extension GeminiInteractionsClient {
             return GeminiDecisionsResponse(answers: [:], usage: nil)
         }
 
-        let body = Self.makeDecisionsRequestBody(input: input, questions: questions)
+        let body = Self.makeDecisionsRequestBody(input: input, questions: questions, model: model)
         let request = try buildRequest(body: body, apiKey: trimmedKey, streaming: false, url: decisionsBaseURL)
 
         let (data, response): (Data, URLResponse)
@@ -59,7 +61,7 @@ extension GeminiInteractionsClient {
         return try GeminiDecisionsResponse.parse(from: data)
     }
 
-    // MARK: - Workflow 1: AI Recipe Check (Token-Optimized: Neon/Carbon medium + Decision 1 Gate + Targeted Patch)
+    // MARK: - Workflow 1: AI Recipe Check (Token-Optimized: Neon/Carbon medium + Decision 2 Gate + Targeted Patch)
 
     /// Builds a minimal stateless request body for Stage 3 targeted consistency refinement
     /// (regenerates only the flagged fields instead of the full `RecipeAuditReport`).
@@ -92,7 +94,7 @@ extension GeminiInteractionsClient {
 
     /// Runs a multi-stage AI recipe audit using the optimal model for each stage:
     /// - Stage 1: `gemini-4-neon` (`medium`) for standard recipes, `gemini-4-carbon` (`medium`) for complex multi-variable formulas; skips `code_execution` when `solved.status == .solved` to save Python output/re-ingestion tokens.
-    /// - Stage 2: `gemini-decision-1` calibrated consistency check (verifying High-Priority recommendations align
+    /// - Stage 2: `gemini-decision-2` calibrated consistency check (verifying High-Priority recommendations align
     ///   with `revised_baking_steps` and any `specificQuestions` were directly answered).
     /// - Stage 3 (only if needed): Stateless targeted patch via `gemini-4-neon` (`low`) updating only the flagged field(s).
     public func auditRecipeWithBestFit(
@@ -199,7 +201,7 @@ extension GeminiInteractionsClient {
         let finalStatus = streamed.status
         var wasRefined = false
 
-        // Stage 2: Calibrated Post-Audit Consistency Gate via `gemini-decision-1`
+        // Stage 2: Calibrated Post-Audit Consistency Gate via `gemini-decision-2`
         if enableConsistencyGate && routingMode.usesDecisionsAPI && finalStatus == "completed" && !finalInteractionId.isEmpty {
             let highPriorityRecs = report.recommendations.filter { $0.priority == .high }
             let hasSteps = (report.effectiveBakingSteps?.isEmpty == false)
@@ -222,7 +224,7 @@ extension GeminiInteractionsClient {
             }
 
             if !consistencyQuestions.isEmpty {
-                onStageUpdate?("Checking report consistency with Decision 1…")
+                onStageUpdate?("Checking report consistency with Decision 2…")
                 let checkInput = Self.buildAuditConsistencyCheckInput(
                     specificQuestions: specificQ,
                     report: report
@@ -236,8 +238,8 @@ extension GeminiInteractionsClient {
                     usageParts.append(decisionResp.usage)
                     stages.append(WorkflowStageTrace(
                         stageLabel: "Consistency Check",
-                        modelName: "Gemini Decision 1",
-                        modelCode: GeminiSpecializedModel.decision1,
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
                         detail: "\(consistencyQuestions.count) rubric check\(consistencyQuestions.count == 1 ? "" : "s")",
                         usage: decisionResp.usage
                     ))
@@ -441,7 +443,7 @@ extension GeminiInteractionsClient {
         )
     }
 
-    // MARK: - Workflow 3: AI Baker Consultant Chat (Decision 1 Router -> Cache-Aware Advice -> Decision 1 Gate -> Flash-Lite Pruned Schema Extraction)
+    // MARK: - Workflow 3: AI Baker Consultant Chat (Decision 2 Router -> Cache-Aware Advice -> Decision 2 Gate -> Flash-Lite Pruned Schema Extraction)
 
     public static func makeProposalExtractionRequestBody(
         modelCode: String,
@@ -489,10 +491,10 @@ extension GeminiInteractionsClient {
     }
 
     /// Multi-stage AI Baker Consultant Chat (token-optimized):
-    /// - Stage 0 (`gemini-decision-1`): Classifies turn complexity (`simple` -> Hydrogen low, `standard` -> Neon medium,
+    /// - Stage 0 (`gemini-decision-2`): Classifies turn complexity (`simple` -> Helium minimal, `standard` -> Helium medium,
     ///   `deep_reengineering` -> Carbon medium) + live web search need, with cache-aware session model stickiness.
     /// - Stage 1 (Chosen Gemini 4 model): Streams concise Markdown baking advice (compact recipe diff on edits).
-    /// - Stage 2a (`gemini-decision-1`): Checks whether Stage 1 recommended concrete changes and narrows scope.
+    /// - Stage 2a (`gemini-decision-2`): Checks whether Stage 1 recommended concrete changes and narrows scope.
     /// - Stage 2b (`gemini-3.5-flash-lite` @ `minimal` + pruned JSON Schema): Extracts schema-guaranteed proposals only when Stage 2a passes.
     public func sendConsultantChatWithBestFit(
         question: String,
@@ -520,7 +522,7 @@ extension GeminiInteractionsClient {
         var stages: [WorkflowStageTrace] = []
         var usageParts: [AuditUsageStats?] = []
 
-        // Stage 0: Local fast-path for obvious simple conceptual/conversion questions -> fallback to `gemini-decision-1`
+        // Stage 0: Local fast-path for obvious simple conceptual/conversion questions -> fallback to `gemini-decision-2`
         var routing = BakerChatRoutingDecision(complexity: .standard, needsWebSearch: false)
         if routingMode.usesDecisionsAPI {
             if let localRouting = BakerChatPromptBuilder.classifyTurnLocally(question) {
@@ -576,8 +578,8 @@ extension GeminiInteractionsClient {
                     )
                     stages.append(WorkflowStageTrace(
                         stageLabel: "Router",
-                        modelName: "Gemini Decision 1",
-                        modelCode: GeminiSpecializedModel.decision1,
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
                         detail: needsWeb ? "\(chosenComplexity.rawValue) + web" : chosenComplexity.rawValue,
                         usage: resp.usage
                     ))
@@ -711,7 +713,7 @@ extension GeminiInteractionsClient {
         let cleanDisplayText = parsedLegacy.displayText.isEmpty ? rawText : parsedLegacy.displayText
         var finalProposals = parsedLegacy.proposals
 
-        // Stage 2: Local Pre-Gate -> Decision 1 Proposal Gate -> Pruned Schema-Enforced Flash-Lite Proposal Extraction
+        // Stage 2: Local Pre-Gate -> Decision 2 Proposal Gate -> Pruned Schema-Enforced Flash-Lite Proposal Extraction
         if finalProposals.isEmpty {
             var gateDecision = BakerChatProposalGateDecision(hasConcreteChanges: true)
 
@@ -757,8 +759,8 @@ extension GeminiInteractionsClient {
                     )
                     stages.append(WorkflowStageTrace(
                         stageLabel: "Proposal Gate",
-                        modelName: "Gemini Decision 1",
-                        modelCode: GeminiSpecializedModel.decision1,
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
                         detail: hasChanges ? "changes detected" : "info only",
                         usage: gateResp.usage
                     ))
@@ -826,7 +828,7 @@ extension GeminiInteractionsClient {
         )
     }
 
-    // MARK: - Workflow 4 & 5: AI Flour Web Search (Decision 1 Scope -> Hydrogen Search+URL -> Carbon/Neon Verify -> Decision 1 Grounding & Dedup)
+    // MARK: - Workflow 4 & 5: AI Flour Web Search (Decision 2 Scope -> Helium Search+URL -> Helium Verify -> Decision 2 Grounding & Dedup)
 
     public static func makeFlourVerificationRequestBody(
         model: GeminiAuditModel,
@@ -868,11 +870,11 @@ extension GeminiInteractionsClient {
     }
 
     /// Token-optimized multi-stage Flour Web Search & Auto-Fill pipeline:
-    /// - Stage 0 (`Local heuristic` -> fallback `gemini-decision-1` when `mode == .auto`): Classifies `.singleFlour` vs `.millLineup`.
-    /// - Single-Flour Fast Path (`.singleFlour`): Direct 1-call `gemini-4-hydrogen` (`medium`, `google_search` + `url_context` + JSON schema, `store: false`), with automatic 2-stage fallback if schema+tools is rejected or hits recitation.
-    /// - Mill Lineup Stage 1 (`gemini-4-hydrogen` @ `medium`, `google_search` + `url_context`, `store: false`): Parallel web research producing compact fact bullets.
+    /// - Stage 0 (`Local heuristic` -> fallback `gemini-decision-2` when `mode == .auto`): Classifies `.singleFlour` vs `.millLineup`.
+    /// - Single-Flour Fast Path (`.singleFlour`): Direct 1-call `gemini-helium` (`medium`, `google_search` + `url_context` + JSON schema, `store: false`), with automatic 2-stage fallback if schema+tools is rejected or hits recitation.
+    /// - Mill Lineup Stage 1 (`gemini-helium` @ `medium`, `google_search` + `url_context`, `store: false`): Parallel web research producing compact fact bullets.
     /// - Mill Lineup Stage 2 (`gemini-4-neon` @ `medium`, stateless — never replays raw `url_context` HTML!): Verifies Stage 1 dossier, runs follow-up `google_search` only if specs are missing, deduplicates, and emits schema-enforced JSON.
-    /// - Stage 3 (`gemini-decision-1`): Targeted, concise grounding & multilingual duplicate audit skipping deterministic cases.
+    /// - Stage 3 (`gemini-decision-2`): Targeted, concise grounding & multilingual duplicate audit skipping deterministic cases.
     public func searchFloursOnWebWithBestFit(
         query: String,
         mode: FlourSearchMode = .auto,
@@ -901,7 +903,7 @@ extension GeminiInteractionsClient {
         var stages: [WorkflowStageTrace] = []
         var usageParts: [AuditUsageStats?] = []
 
-        // Stage 0: Fast zero-token local scope classifier, falling back to `gemini-decision-1` only when ambiguous
+        // Stage 0: Fast zero-token local scope classifier, falling back to `gemini-decision-2` only when ambiguous
         var resolvedMode = mode
         if mode == .auto {
             if let localScope = FlourWebSearchPromptBuilder.classifyScopeLocally(trimmedQuery) {
@@ -918,7 +920,7 @@ extension GeminiInteractionsClient {
                 onStageEvent?(FlourWebSearchStageEvent(
                     stage: .scopeClassification,
                     status: .active,
-                    modelName: "Decision 1",
+                    modelName: "Decision 2",
                     detail: "Detecting single flour vs. mill lineup…"
                 ))
                 let scopeQuestions: [String: GeminiDecisionQuestion] = [
@@ -941,15 +943,15 @@ extension GeminiInteractionsClient {
                     }
                     stages.append(WorkflowStageTrace(
                         stageLabel: "Scope",
-                        modelName: "Gemini Decision 1",
-                        modelCode: GeminiSpecializedModel.decision1,
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
                         detail: resolvedMode.rawValue,
                         usage: scopeResp.usage
                     ))
                     onStageEvent?(FlourWebSearchStageEvent(
                         stage: .scopeClassification,
                         status: .completed,
-                        modelName: "Decision 1",
+                        modelName: "Decision 2",
                         detail: resolvedMode.rawValue,
                         resolvedScope: resolvedMode
                     ))
@@ -957,7 +959,7 @@ extension GeminiInteractionsClient {
                     onStageEvent?(FlourWebSearchStageEvent(
                         stage: .scopeClassification,
                         status: .completed,
-                        modelName: "Decision 1",
+                        modelName: "Decision 2",
                         detail: resolvedMode.rawValue,
                         resolvedScope: resolvedMode
                     ))
@@ -1460,7 +1462,7 @@ extension GeminiInteractionsClient {
             deduplicatedFlours.append(candidate)
         }
 
-        // Stage 3: Targeted, compact Grounding, Bread-Suitability & Duplicate Audit via `gemini-decision-1`
+        // Stage 3: Targeted, compact Grounding, Bread-Suitability & Duplicate Audit via `gemini-decision-2`
         if routingMode.usesDecisionsAPI && !deduplicatedFlours.isEmpty {
             let candidateBrands = deduplicatedFlours.map(\.brand) + (existingBrandHint.map { [$0] } ?? [])
             let relevantExisting = (resolvedMode != .singleFlour)
@@ -1513,11 +1515,11 @@ extension GeminiInteractionsClient {
             }
 
             if !auditQuestions.isEmpty {
-                onStageUpdate?("Auditing bread suitability, spec grounding & duplicates with Decision 1…")
+                onStageUpdate?("Auditing bread suitability, spec grounding & duplicates with Decision 2…")
                 onStageEvent?(FlourWebSearchStageEvent(
                     stage: .groundingAudit,
                     status: .active,
-                    modelName: "Decision 1",
+                    modelName: "Decision 2",
                     detail: "\(auditQuestions.count) quality check\(auditQuestions.count == 1 ? "" : "s")…",
                     resolvedScope: resolvedMode
                 ))
@@ -1582,8 +1584,8 @@ extension GeminiInteractionsClient {
                         : "\(auditQuestions.count) checks passed"
                     stages.append(WorkflowStageTrace(
                         stageLabel: "Grounding Audit",
-                        modelName: "Gemini Decision 1",
-                        modelCode: GeminiSpecializedModel.decision1,
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
                         detail: strippedSpecCount > 0
                             ? "\(auditQuestions.count) checks · \(strippedSpecCount) ungrounded stripped"
                             : "\(auditQuestions.count) checks passed",
@@ -1592,7 +1594,7 @@ extension GeminiInteractionsClient {
                     onStageEvent?(FlourWebSearchStageEvent(
                         stage: .groundingAudit,
                         status: .completed,
-                        modelName: "Decision 1",
+                        modelName: "Decision 2",
                         detail: auditDetail,
                         resolvedScope: resolvedMode
                     ))
@@ -1600,7 +1602,7 @@ extension GeminiInteractionsClient {
                     onStageEvent?(FlourWebSearchStageEvent(
                         stage: .groundingAudit,
                         status: .completed,
-                        modelName: "Decision 1",
+                        modelName: "Decision 2",
                         detail: "Verified locally",
                         resolvedScope: resolvedMode
                     ))
@@ -1609,7 +1611,7 @@ extension GeminiInteractionsClient {
                 onStageEvent?(FlourWebSearchStageEvent(
                     stage: .groundingAudit,
                     status: .skipped,
-                    modelName: "Decision 1",
+                    modelName: "Decision 2",
                     detail: "Verified locally",
                     resolvedScope: resolvedMode
                 ))
@@ -1618,7 +1620,7 @@ extension GeminiInteractionsClient {
             onStageEvent?(FlourWebSearchStageEvent(
                 stage: .groundingAudit,
                 status: .skipped,
-                modelName: "Decision 1",
+                modelName: "Decision 2",
                 detail: deduplicatedFlours.isEmpty ? "No candidates" : "Skipped",
                 resolvedScope: resolvedMode
             ))
@@ -1692,7 +1694,7 @@ extension GeminiInteractionsClient {
     }
 
     /// Stage 0: Resolves `.auto` queries into `.singleFlour` vs `.millLineup` using zero-token local heuristics
-    /// first and falling back to `gemini-decision-1` only when genuinely ambiguous.
+    /// first and falling back to `gemini-decision-2` only when genuinely ambiguous.
     public func classifyFlourSearchScope(
         query: String,
         mode: FlourSearchMode,
@@ -1747,7 +1749,7 @@ extension GeminiInteractionsClient {
         onStageEvent?(FlourWebSearchStageEvent(
             stage: .scopeClassification,
             status: .active,
-            modelName: "Decision 1",
+            modelName: "Decision 2",
             detail: "Detecting single flour vs. mill lineup…"
         ))
 
@@ -1776,8 +1778,8 @@ extension GeminiInteractionsClient {
             }
             trace = WorkflowStageTrace(
                 stageLabel: "Scope",
-                modelName: "Gemini Decision 1",
-                modelCode: GeminiSpecializedModel.decision1,
+                modelName: "Gemini Decision 2",
+                modelCode: GeminiSpecializedModel.decision2,
                 detail: resolvedMode.rawValue,
                 usage: scopeResp.usage
             )
@@ -1786,7 +1788,7 @@ extension GeminiInteractionsClient {
         onStageEvent?(FlourWebSearchStageEvent(
             stage: .scopeClassification,
             status: .completed,
-            modelName: "Decision 1",
+            modelName: "Decision 2",
             detail: resolvedMode.rawValue,
             resolvedScope: resolvedMode
         ))
@@ -2013,7 +2015,7 @@ extension GeminiInteractionsClient {
     }
 
     /// Phase C of the Two-Phase Mill / Brand Lineup workflow:
-    /// Performs targeted deep technical research, verification, and Decision 1 grounding audit
+    /// Performs targeted deep technical research, verification, and Decision 2 grounding audit
     /// EXCLUSIVELY on the user's selected catalog flours.
     /// Automatically chunks selections larger than 12 into sequential batches of at most 12 flours,
     /// using the 1-call Direct Fast Path whenever a batch contains a single flour.
@@ -2201,7 +2203,7 @@ extension GeminiInteractionsClient {
         )
     }
 
-    /// Executes targeted deep research + verification + Decision 1 grounding audit for a single batch of 1..12 selected flours.
+    /// Executes targeted deep research + verification + Decision 2 grounding audit for a single batch of 1..12 selected flours.
     private func researchSelectedLineupBatchWithBestFit(
         originalQuery: String,
         millName: String,
@@ -2673,7 +2675,7 @@ extension GeminiInteractionsClient {
             return wasReturned ? nil : requested.name
         }
 
-        // Stage 5: Targeted Grounding Audit via `gemini-decision-1`
+        // Stage 5: Targeted Grounding Audit via `gemini-decision-2`
         // Skips `bread_idx` (user explicitly selected these flours) and treats `dup_idx` non-destructively!
         var potentialDuplicateIDs: Set<String> = []
         if routingMode.usesDecisionsAPI && !deduplicatedFlours.isEmpty {
@@ -2720,11 +2722,11 @@ extension GeminiInteractionsClient {
             }
 
             if !auditQuestions.isEmpty {
-                onStageUpdate?("\(batchPrefix)Auditing spec grounding with Decision 1…")
+                onStageUpdate?("\(batchPrefix)Auditing spec grounding with Decision 2…")
                 onStageEvent?(FlourWebSearchStageEvent(
                     stage: .groundingAudit,
                     status: .active,
-                    modelName: "Decision 1",
+                    modelName: "Decision 2",
                     detail: "\(auditQuestions.count) quality check\(auditQuestions.count == 1 ? "" : "s")…",
                     resolvedScope: .millLineup
                 ))
@@ -2778,8 +2780,8 @@ extension GeminiInteractionsClient {
                         : "\(auditQuestions.count) checks passed"
                     stages.append(WorkflowStageTrace(
                         stageLabel: "Grounding Audit",
-                        modelName: "Gemini Decision 1",
-                        modelCode: GeminiSpecializedModel.decision1,
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
                         detail: strippedSpecCount > 0
                             ? "\(auditQuestions.count) checks · \(strippedSpecCount) ungrounded stripped"
                             : "\(auditQuestions.count) checks passed",
@@ -2788,7 +2790,7 @@ extension GeminiInteractionsClient {
                     onStageEvent?(FlourWebSearchStageEvent(
                         stage: .groundingAudit,
                         status: .completed,
-                        modelName: "Decision 1",
+                        modelName: "Decision 2",
                         detail: auditDetail,
                         resolvedScope: .millLineup
                     ))
@@ -2796,7 +2798,7 @@ extension GeminiInteractionsClient {
                     onStageEvent?(FlourWebSearchStageEvent(
                         stage: .groundingAudit,
                         status: .completed,
-                        modelName: "Decision 1",
+                        modelName: "Decision 2",
                         detail: "Verified locally",
                         resolvedScope: .millLineup
                     ))
@@ -2805,7 +2807,7 @@ extension GeminiInteractionsClient {
                 onStageEvent?(FlourWebSearchStageEvent(
                     stage: .groundingAudit,
                     status: .skipped,
-                    modelName: "Decision 1",
+                    modelName: "Decision 2",
                     detail: "Verified locally",
                     resolvedScope: .millLineup
                 ))
@@ -2814,7 +2816,7 @@ extension GeminiInteractionsClient {
             onStageEvent?(FlourWebSearchStageEvent(
                 stage: .groundingAudit,
                 status: .skipped,
-                modelName: "Decision 1",
+                modelName: "Decision 2",
                 detail: deduplicatedFlours.isEmpty ? "No candidates" : "Skipped",
                 resolvedScope: .millLineup
             ))

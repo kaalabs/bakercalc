@@ -108,7 +108,7 @@ public enum FlourWebSearchStage: Int, CaseIterable, Identifiable, Equatable, Has
         case .catalogDiscovery:
             let model = ModelRoutingPlan.flourLineupCatalogDiscovery(mode: routingMode).model
             switch model {
-            case .hydrogen: return 7.5
+            case .helium: return 6.0
             case .neon: return 9.5
             case .carbon: return 12.0
             }
@@ -126,7 +126,7 @@ public enum FlourWebSearchStage: Int, CaseIterable, Identifiable, Equatable, Has
                 base = 13.0
             }
             switch model {
-            case .hydrogen: return base
+            case .helium: return base * 0.85
             case .neon: return base * 1.25
             case .carbon: return base * 1.6
             }
@@ -136,7 +136,7 @@ public enum FlourWebSearchStage: Int, CaseIterable, Identifiable, Equatable, Has
             let model = ModelRoutingPlan.flourWebSearchVerification(mode: routingMode, resolvedScope: resolvedScope).model
             let scale: Double = (selectedCount ?? 12) <= 4 ? 0.72 : 1.0
             switch model {
-            case .hydrogen: return 5.5 * scale
+            case .helium: return 4.0 * scale
             case .neon: return 8.5 * scale
             case .carbon: return 12.0 * scale
             }
@@ -1960,7 +1960,7 @@ public enum FlourWebSearchPromptBuilder {
     Respond strictly with a single JSON object containing `"summary"` (string), `"has_more_new_flours"` (boolean — true if more than 12 distinct new flours were found), `"additional_new_flours_count"` (integer or null), and `"flours"` (array of up to 12 flour objects with keys: `brand`, `name`, `country`, `classification`, `grain_type`, `milling_method`, `protein_percent`, `ash_percent`, `w_value`, `pl_ratio`, `water_absorption_percent`, `falling_number_seconds`, `extraction_rate_percent`, `is_organic`, `recommended_uses`, `notes`, `source_note`, `source_url`). Output valid JSON only.
     """
 
-    /// Fast zero-token local classifier for unambiguous `.auto` queries so Stage 0 Decision 1
+    /// Fast zero-token local classifier for unambiguous `.auto` queries so Stage 0 Decision 2
     /// is only invoked when the query's scope is genuinely ambiguous.
     public static func classifyScopeLocally(_ query: String) -> FlourSearchMode? {
         let norm = normalizeIdentity(query)
@@ -1990,13 +1990,13 @@ public enum FlourWebSearchPromptBuilder {
     }
 
     /// True when a candidate is unmistakably a bread-baking or bread-blending flour,
-    /// allowing Stage 3 Decision 1 to skip redundant `bread_idx` questions.
+    /// allowing Stage 3 Decision 2 to skip redundant `bread_idx` questions.
     public static func isClearlyBreadFlour(_ candidate: DiscoveredFlourCandidate) -> Bool {
         guard !isClearlyNonBreadFlour(candidate) else { return false }
         let nameNorm = normalizeIdentity("\(candidate.name) \(candidate.classification)")
         let usesNorm = normalizeIdentity(candidate.recommendedUses)
 
-        // If uses mention pastry/cake without bread, let Decision 1 inspect it
+        // If uses mention pastry/cake without bread, let Decision 2 inspect it
         let pastryHints = ["cake", "pastry", "cookie", "biscuit", "tart", "patisserie", "sponge", "shortcrust", "pancake"]
         let breadHints = ["bread", "brood", "sourdough", "zuurdesem", "baguette", "ciabatta", "focaccia", "pizza", "pain", "pane", "brot", "loaf", "loaves", "roll"]
         let hasPastryUse = pastryHints.contains { usesNorm.contains($0) }
@@ -2070,7 +2070,7 @@ public enum FlourWebSearchPromptBuilder {
     5. Return ONLY valid JSON matching the required schema.
     """
 
-    /// Stage 1 system instruction for `gemini-4-hydrogen` (`google_search` + `url_context`):
+    /// Stage 1 system instruction for `gemini-helium` (`google_search` + `url_context`):
     /// actively hunts official mill technical spec sheets for BREAD-BAKING flours and summarizes them concisely.
     public static let researchSystemInstruction: String = """
     You are a milling-technology researcher extracting objective technical flour specifications for BakerCalc (artisan bread baking).

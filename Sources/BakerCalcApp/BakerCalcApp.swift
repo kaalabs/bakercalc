@@ -5,7 +5,23 @@ import BakerCalcCore
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        activateMainWindow()
+        Task { @MainActor [weak self] in
+            // SwiftUI's WindowGroup may finish creating its NSWindow slightly after launch.
+            try? await Task.sleep(for: .milliseconds(50))
+            self?.activateMainWindow()
+        }
+    }
+
+    @MainActor
+    private func activateMainWindow() {
         NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: { $0.canBecomeKey && $0.isVisible })
+            ?? NSApp.windows.first(where: { $0.canBecomeKey }) {
+            if !window.isKeyWindow {
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -137,8 +153,8 @@ struct BakerCalcApp: App {
             }
 
             CommandMenu("AI Assistant") {
-                Button(auditViewModel.isInspectorPresented && auditViewModel.activeTab == .audit ? "Hide AI Recipe Check" : "Show AI Recipe Check") {
-                    auditViewModel.toggleInspector(tab: .audit)
+                Button("Show AI Recipe Check") {
+                    auditViewModel.openInspector(tab: .audit)
                 }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
 
@@ -151,8 +167,8 @@ struct BakerCalcApp: App {
 
                 Divider()
 
-                Button(auditViewModel.isInspectorPresented && auditViewModel.activeTab == .chat ? "Hide AI Baker Chat" : "Ask AI Baker Consultant") {
-                    auditViewModel.toggleInspector(tab: .chat)
+                Button("Ask AI Baker Consultant") {
+                    auditViewModel.openInspector(tab: .chat)
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
 
@@ -185,7 +201,6 @@ struct BakerCalcApp: App {
                 Divider()
 
                 Button("Gemini API Settings…") {
-                    auditViewModel.isInspectorPresented = true
                     auditViewModel.isSettingsSheetPresented = true
                 }
             }

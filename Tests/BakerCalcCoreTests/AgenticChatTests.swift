@@ -654,7 +654,7 @@ struct AgenticChatTests {
             recipeContext: "Empty workspace",
             previousInteractionId: nil,
             recipeChangedSinceLastTurn: false,
-            routingMode: .manualHydrogen,
+            routingMode: .manualHelium,
             apiKey: "test-key",
             callbacks: AgentTurnCallbacks(
                 onRequestPlanApproval: { plan in
@@ -718,7 +718,7 @@ struct AgenticChatTests {
             recipeContext: "Empty",
             previousInteractionId: nil,
             recipeChangedSinceLastTurn: false,
-            routingMode: .manualHydrogen,
+            routingMode: .manualHelium,
             apiKey: "test-key",
             callbacks: AgentTurnCallbacks(
                 onRequestPlanApproval: { _ in

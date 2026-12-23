@@ -120,35 +120,6 @@ struct AIRecipeAuditView: View {
             if auditVM.activeTab == .chat {
                 newChatHeaderControl
             }
-
-            // API Key Settings button
-            Button {
-                auditVM.isSettingsSheetPresented = true
-            } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "key.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(auditVM.hasAPIKey ? Color.secondary : Color.orange)
-                    if !auditVM.hasAPIKey {
-                        Circle()
-                            .fill(Color.orange)
-                            .frame(width: 6, height: 6)
-                            .offset(x: 2, y: -2)
-                    }
-                }
-            }
-            .buttonStyle(.borderless)
-            .help("Configure Gemini API Key & Model Settings")
-
-            Button {
-                auditVM.isInspectorPresented = false
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help("Close AI panel")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -553,7 +524,7 @@ struct AIRecipeAuditView: View {
         }()
 
         let stageHeadline: String = {
-            if !auditVM.liveAuditStageText.isEmpty && (stageIndex == 0 || auditVM.liveAuditStageText.contains("Python") || auditVM.liveAuditStageText.contains("Decision 1") || auditVM.liveAuditStageText.contains("Refining")) {
+            if !auditVM.liveAuditStageText.isEmpty && (stageIndex == 0 || auditVM.liveAuditStageText.contains("Python") || auditVM.liveAuditStageText.contains("Decision") || auditVM.liveAuditStageText.contains("Refining")) {
                 return auditVM.liveAuditStageText
             }
             let auditModel = ModelRoutingPlan.recipeAudit(mode: auditVM.routingMode).model

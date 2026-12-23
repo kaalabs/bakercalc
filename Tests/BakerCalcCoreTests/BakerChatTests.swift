@@ -379,7 +379,7 @@ struct BakerChatTests {
             previousInteractionId: "v1_stale_id",
             recipeChangedSinceLastTurn: false,
             priorTurns: [BakerChatHistoryTurn(isUser: true, text: "Earlier question")],
-            model: .hydrogen,
+            model: .helium,
             apiKey: "test-key"
         )
 

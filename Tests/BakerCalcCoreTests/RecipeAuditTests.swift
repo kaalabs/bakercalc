@@ -109,18 +109,18 @@ struct RecipeAuditTests {
     @Test("Follow-Up Request Body Chains previous_interaction_id Without JSON Schema")
     func followUpRequestPayloadShape() throws {
         let body = GeminiInteractionsClient.makeFollowUpRequestBody(
-            model: .hydrogen,
+            model: .helium,
             previousInteractionId: "v1_abc123",
             systemInstruction: RecipeAuditPromptBuilder.followUpSystemInstruction,
             question: "What if I swap to 11% protein flour?"
         )
 
-        #expect(body["model"] as? String == "gemini-4-hydrogen")
+        #expect(body["model"] as? String == "gemini-helium")
         #expect(body["previous_interaction_id"] as? String == "v1_abc123")
         #expect(body["response_format"] == nil)
         #expect(body["stream"] as? Bool == true)
         let genConfig = try #require(body["generation_config"] as? [String: Any])
-        #expect(genConfig["thinking_level"] as? String == "low")
+        #expect(genConfig["thinking_level"] as? String == "medium")
     }
 
     // MARK: - 3. SSE Stream Parsing

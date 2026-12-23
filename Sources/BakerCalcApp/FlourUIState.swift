@@ -234,7 +234,7 @@ public enum FlourWebSearchPhase: Equatable, Sendable {
     case discoveringCatalog
     /// Phase B: Interactive pause where the baker filters and selects flours from the discovered lineup.
     case selectingFromCatalog
-    /// Phase C: Deep technical spec research, verification & Decision 1 grounding audit (Single Flour OR selected lineup flours).
+    /// Phase C: Deep technical spec research, verification & Decision 2 grounding audit (Single Flour OR selected lineup flours).
     case researchingFlours
     /// Phase D: Researched flour cards ready for review and database import.
     case showingResults
@@ -716,7 +716,7 @@ public final class FlourUIState {
             return
         }
 
-        // Ambiguous .auto query: classify with Decision 1 first, then branch seamlessly
+        // Ambiguous .auto query: classify with Decision 2 first, then branch seamlessly
         let (apiKey, _) = APIKeyStore.loadKey()
         guard let apiKey, !apiKey.isEmpty else {
             onMissingAPIKey()
@@ -783,7 +783,7 @@ public final class FlourUIState {
                         existingDatabase: dbSnapshot,
                         apiKey: apiKey,
                         forceRefresh: forceRefresh,
-                        alreadyClassifiedByDecision1: true
+                        alreadyClassifiedByDecision: true
                     )
                 } else {
                     // Continue Phase A: Mill Lineup Catalog Discovery (checking 24h catalog cache first!)
@@ -876,7 +876,7 @@ public final class FlourUIState {
         }
     }
 
-    /// Phase C: Runs targeted deep property research, verification & Decision 1 grounding audit
+    /// Phase C: Runs targeted deep property research, verification & Decision 2 grounding audit
     /// ONLY for the user's selected catalog flours (auto-batching >12 selections sequentially in chunks of 12).
     public func runTargetedDeepResearch(
         routingMode: AIModelRoutingMode = .bestFit,
@@ -1176,7 +1176,7 @@ public final class FlourUIState {
                 existingDatabase: existingDatabase,
                 apiKey: apiKey,
                 forceRefresh: forceRefresh,
-                alreadyClassifiedByDecision1: false
+                alreadyClassifiedByDecision: false
             )
         }
     }
@@ -1187,7 +1187,7 @@ public final class FlourUIState {
         existingDatabase: [FlourProfile],
         apiKey: String,
         forceRefresh: Bool,
-        alreadyClassifiedByDecision1: Bool
+        alreadyClassifiedByDecision: Bool
     ) async {
         let cacheKey = FlourWebSearchResultCache.makeKey(
             query: query,
@@ -1213,10 +1213,10 @@ public final class FlourUIState {
             return
         }
 
-        if alreadyClassifiedByDecision1 {
+        if alreadyClassifiedByDecision {
             webSearchPhase = .researchingFlours
             webSearchResolvedScope = .singleFlour
-            webSearchStages = Self.makeInitialStages(routingMode: routingMode, scope: .singleFlour, localScopeLabel: "Decision 1")
+            webSearchStages = Self.makeInitialStages(routingMode: routingMode, scope: .singleFlour, localScopeLabel: "Decision 2")
             activeWebSearchStage = .webResearch
             activeStageStartDate = Date()
             webSearchProgress = 0.08
@@ -1236,8 +1236,8 @@ public final class FlourUIState {
                 },
                 onStageEvent: { [weak self] event in
                     Task { @MainActor [weak self] in
-                        // Preserve our Stage 0 label if already classified by Decision 1 / Local
-                        if event.stage == .scopeClassification && alreadyClassifiedByDecision1 {
+                        // Preserve our Stage 0 label if already classified by Decision 2 / Local
+                        if event.stage == .scopeClassification && alreadyClassifiedByDecision {
                             return
                         }
                         self?.applyWebSearchStageEvent(event)
@@ -1489,7 +1489,7 @@ public final class FlourUIState {
     }
 
     private func preselectCandidatesAfterTargetedResearch(_ result: FlourWebSearchResult) {
-        // Pre-select all researched flours EXCEPT those flagged by Decision 1 as potential multilingual DB duplicates
+        // Pre-select all researched flours EXCEPT those flagged by Decision 2 as potential multilingual DB duplicates
         let defaultChecked = result.flours.filter { !result.potentialDuplicateCandidateIDs.contains($0.id) }
         selectedCandidateIDs = Set(defaultChecked.map(\.id))
     }
@@ -1578,7 +1578,7 @@ public final class FlourUIState {
             scopeDetail = scope.rawValue
         } else if scope == .auto && routingMode.usesDecisionsAPI {
             scopeStatus = .active
-            scopeModelLabel = "Decision 1"
+            scopeModelLabel = "Decision 2"
             scopeDetail = "Classifying…"
         } else {
             scopeStatus = .skipped
@@ -1612,7 +1612,7 @@ public final class FlourUIState {
                 FlourSearchStageDisplay(
                     stage: .groundingAudit,
                     status: .pending,
-                    modelLabel: "Decision 1",
+                    modelLabel: "Decision 2",
                     detail: "Spec grounding",
                     expectedSeconds: FlourWebSearchStage.groundingAudit.expectedDurationSeconds(routingMode: routingMode, resolvedScope: .singleFlour)
                 )
@@ -1659,7 +1659,7 @@ public final class FlourUIState {
             FlourSearchStageDisplay(
                 stage: .groundingAudit,
                 status: .pending,
-                modelLabel: "Decision 1",
+                modelLabel: "Decision 2",
                 detail: "Spec grounding",
                 expectedSeconds: FlourWebSearchStage.groundingAudit.expectedDurationSeconds(routingMode: routingMode, resolvedScope: .millLineup)
             )
@@ -1732,7 +1732,7 @@ public final class FlourUIState {
         }
         if let idx = webSearchStages.firstIndex(where: { $0.stage == .groundingAudit }) {
             webSearchStages[idx].status = .pending
-            webSearchStages[idx].modelLabel = "Decision 1"
+            webSearchStages[idx].modelLabel = "Decision 2"
             webSearchStages[idx].detail = "Spec grounding"
             webSearchStages[idx].elapsedSeconds = nil
             webSearchStages[idx].expectedSeconds = FlourWebSearchStage.groundingAudit.expectedDurationSeconds(

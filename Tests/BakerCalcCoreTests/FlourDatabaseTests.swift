@@ -536,7 +536,7 @@ struct FlourDatabaseTests {
         let result = try await client.searchFloursOnWeb(
             query: "Drax Mühle Dinkel 630",
             mode: .singleFlour,
-            model: .hydrogen,
+            model: .helium,
             apiKey: "test-key"
         )
 

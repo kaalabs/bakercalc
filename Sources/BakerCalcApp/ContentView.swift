@@ -37,10 +37,10 @@ struct ContentView: View {
                 }
                 .padding(18)
             }
-            .frame(minWidth: 420, idealWidth: 455, maxWidth: 540)
+            .frame(minWidth: 380, idealWidth: 440, maxWidth: 540)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            // Right Pane: Calculated Formula & Net Mixing Sheet
+            // Center Pane: Calculated Formula & Net Mixing Sheet
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     statusBanners(result: result)
@@ -68,14 +68,14 @@ struct ContentView: View {
                 }
                 .padding(20)
             }
-            .frame(minWidth: 500)
+            .frame(minWidth: 460)
             .background(Color(nsColor: .underPageBackgroundColor))
-        }
-        .frame(minWidth: 960, minHeight: 680)
-        .inspector(isPresented: $auditViewModel.isInspectorPresented) {
+
+            // Right Pane: Permanent AI Baker Consultant & Recipe Check Panel
             AIRecipeAuditView(recipeVM: viewModel, auditVM: auditViewModel)
-                .inspectorColumnWidth(min: 420, ideal: 470, max: 620)
+                .frame(minWidth: 400, idealWidth: 470, maxWidth: 620)
         }
+        .frame(minWidth: 1240, minHeight: 680)
         .sheet(isPresented: $viewModel.isSaveRecipeSheetPresented) {
             SaveRecipeSheet(viewModel: viewModel)
         }
@@ -204,22 +204,6 @@ struct ContentView: View {
                 }
                 .fixedSize()
                 .help("Choose how two A5 templates are arranged on the A4 landscape sheet")
-
-                Button {
-                    auditViewModel.toggleInspector(tab: .audit)
-                } label: {
-                    Label("AI Check", systemImage: "sparkles")
-                }
-                .tint(auditViewModel.isInspectorPresented && auditViewModel.activeTab == .audit ? .bakeryAmber : nil)
-                .help("Audit formula and get Gemini 4 optimization suggestions (⇧⌘A)")
-
-                Button {
-                    auditViewModel.toggleInspector(tab: .chat)
-                } label: {
-                    Label("Baker Chat", systemImage: "bubble.left.and.bubble.right")
-                }
-                .tint(auditViewModel.isInspectorPresented && auditViewModel.activeTab == .chat ? .bakeryAmber : nil)
-                .help("Ask the AI Baker Consultant questions and apply tweaks directly (⇧⌘K)")
 
                 Button(action: onExportPDF) {
                     Label("Export A4 PDF", systemImage: "doc.richtext")

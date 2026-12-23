@@ -1149,7 +1149,7 @@ public final class GeminiInteractionsClient: Sendable {
             tools.append(["type": "url_context"])
         }
         var genConfig: [String: Any] = [
-            "thinking_level": thinkingLevel ?? (model == .hydrogen ? "low" : "medium")
+            "thinking_level": thinkingLevel ?? (model == .helium ? "low" : "medium")
         ]
         if includeThinkingSummaries {
             genConfig["thinking_summaries"] = "auto"

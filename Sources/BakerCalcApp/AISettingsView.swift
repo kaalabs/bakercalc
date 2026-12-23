@@ -318,9 +318,9 @@ struct AISettingsView: View {
 
                             if mode == .bestFit && isSelected {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    routingHintRow(label: "Recipe Check", value: "Neon / Carbon (medium) → Decision 1 gate → targeted patch")
-                                    routingHintRow(label: "Baker Chat", value: "Hydrogen/Neon/Carbon agent loop + tools → 3.5 Flash-Lite proposals")
-                                    routingHintRow(label: "Flour Search", value: "Hydrogen direct (single) or Hydrogen catalog → Select → Hydrogen/Neon deep specs → Decision 1")
+                                    routingHintRow(label: "Recipe Check", value: "Neon / Carbon (medium) → Decision 2 gate → Helium patch & follow-ups")
+                                    routingHintRow(label: "Baker Chat", value: "Helium (simple/standard) / Carbon (deep) agent loop → 3.5 Flash-Lite proposals")
+                                    routingHintRow(label: "Flour Search", value: "Helium direct (single) or Helium catalog → Select → Helium deep specs → Decision 2")
                                     routingHintRow(label: "Key Check", value: "Gemini 3.5 Flash-Lite (minimal)")
                                 }
                                 .padding(.leading, 26)
@@ -348,7 +348,7 @@ struct AISettingsView: View {
                         .padding(.top, 4)
 
                     HStack(spacing: 6) {
-                        ForEach([AIModelRoutingMode.manualCarbon, .manualNeon, .manualHydrogen]) { mode in
+                        ForEach([AIModelRoutingMode.manualCarbon, .manualNeon, .manualHelium]) { mode in
                             let isSelected = (auditViewModel.routingMode == mode)
                             Button {
                                 auditViewModel.routingMode = mode

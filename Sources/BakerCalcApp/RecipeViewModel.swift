@@ -54,7 +54,7 @@ public final class RecipeViewModel {
     public var inputBasis: InputBasis = .totalFormula
     public var yeastType: YeastType = .instantDry
     public var roundingMode: WeightRoundingMode = .bakeryPrecision
-    public var printLayout: PrintSheetLayout = .twoUpCopies
+    public var printLayout: PrintSheetLayout = .recipeAndBenchLog
 
     // Text inputs (empty string = let the solver calculate it!)
     public var flourGramsText: String = "1000"

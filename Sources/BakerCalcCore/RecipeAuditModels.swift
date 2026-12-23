@@ -1,17 +1,37 @@
 import Foundation
 
-/// Optimal Gemini 4 models available for recipe auditing and optimization via the Interactions API.
+/// Optimal Gemini models available for recipe auditing, chat, and flour research via the Interactions API.
 public enum GeminiAuditModel: String, CaseIterable, Identifiable, Codable, Sendable {
     case neon = "gemini-4-neon"
-    case hydrogen = "gemini-4-hydrogen"
+    case helium = "gemini-helium"
     case carbon = "gemini-4-carbon"
 
     public var id: String { rawValue }
 
+    /// Decodes persisted `UserDefaults` or legacy JSON values, seamlessly upgrading `"gemini-4-hydrogen"` to `.helium`.
+    public static func fromPersistedRawValue(_ raw: String) -> GeminiAuditModel? {
+        if raw == "gemini-4-hydrogen" {
+            return .helium
+        }
+        return GeminiAuditModel(rawValue: raw)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let mapped = Self.fromPersistedRawValue(raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown GeminiAuditModel raw value: \(raw)"
+            )
+        }
+        self = mapped
+    }
+
     public var displayName: String {
         switch self {
         case .neon: return "Gemini 4 Neon"
-        case .hydrogen: return "Gemini 4 Hydrogen"
+        case .helium: return "Gemini Helium"
         case .carbon: return "Gemini 4 Carbon"
         }
     }
@@ -19,7 +39,7 @@ public enum GeminiAuditModel: String, CaseIterable, Identifiable, Codable, Senda
     public var badge: String {
         switch self {
         case .neon: return "Recommended"
-        case .hydrogen: return "Fast"
+        case .helium: return "Fast"
         case .carbon: return "Deepest"
         }
     }
@@ -27,16 +47,16 @@ public enum GeminiAuditModel: String, CaseIterable, Identifiable, Codable, Senda
     public var subtitle: String {
         switch self {
         case .neon: return "Frontier intelligence with fast end-to-end analysis"
-        case .hydrogen: return "Fast, balanced everyday recipe checks"
+        case .helium: return "Ultra-fast, high-efficiency everyday coaching & research"
         case .carbon: return "Strongest frontier reasoning for complex formula audits"
         }
     }
 
-    /// Optimal thinking level for recipe auditing on each Gemini 4 model.
+    /// Optimal thinking level for recipe auditing on each Gemini model.
     public var auditThinkingLevel: String {
         switch self {
         case .neon: return "medium"
-        case .hydrogen: return "medium"
+        case .helium: return "medium"
         case .carbon: return "medium"
         }
     }
@@ -45,7 +65,7 @@ public enum GeminiAuditModel: String, CaseIterable, Identifiable, Codable, Senda
     public var followUpThinkingLevel: String {
         switch self {
         case .neon: return "medium"
-        case .hydrogen: return "low"
+        case .helium: return "medium"
         case .carbon: return "medium"
         }
     }
@@ -1037,11 +1057,11 @@ public struct AuditUsageStats: Equatable, Sendable {
             rates = (4.00, 20.00, 0.20)
         case GeminiAuditModel.neon.rawValue:
             rates = (3.00, 15.00, 0.15)
-        case GeminiAuditModel.hydrogen.rawValue:
+        case GeminiAuditModel.helium.rawValue, "gemini-4-hydrogen":
             rates = (1.50, 7.50, 0.075)
         case GeminiSpecializedModel.flashLite:
             rates = (0.30, 2.50, 0.03)
-        case GeminiSpecializedModel.decision1, "gemini-decision-2":
+        case GeminiSpecializedModel.decision2, GeminiSpecializedModel.decision1:
             rates = (0.10, 0.00, 0.10)
         default:
             rates = (1.50, 7.50, 0.075)

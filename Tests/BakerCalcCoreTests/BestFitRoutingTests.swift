@@ -9,16 +9,16 @@ struct BestFitRoutingTests {
 
     @Test("ModelRoutingPlan Assigns Token-Optimized Models & Thinking Levels Across Every Workflow Stage")
     func routingPlanBestFitAndFreeTier() {
-        // Best Fit: standard recipe -> Neon (medium); complex recipe -> Carbon (medium)
+        // Best Fit: standard recipe -> Neon (medium); complex recipe -> Carbon (medium); patch & follow-ups -> Helium
         #expect(ModelRoutingPlan.recipeAudit(mode: .bestFit) == WorkflowStageConfig(model: .neon, thinkingLevel: "medium"))
         #expect(ModelRoutingPlan.recipeAudit(mode: .bestFit, isComplexFormula: true) == WorkflowStageConfig(model: .carbon, thinkingLevel: "medium"))
-        #expect(ModelRoutingPlan.recipeAuditRefinement(mode: .bestFit) == WorkflowStageConfig(model: .neon, thinkingLevel: "low"))
-        #expect(ModelRoutingPlan.auditFollowUp(mode: .bestFit) == WorkflowStageConfig(model: .neon, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.recipeAuditRefinement(mode: .bestFit) == WorkflowStageConfig(model: .helium, thinkingLevel: "low"))
+        #expect(ModelRoutingPlan.auditFollowUp(mode: .bestFit) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
 
-        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .bestFit, complexity: .simple) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low"))
-        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .bestFit, complexity: .standard) == WorkflowStageConfig(model: .neon, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .bestFit, complexity: .simple) == WorkflowStageConfig(model: .helium, thinkingLevel: "minimal"))
+        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .bestFit, complexity: .standard) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
         #expect(ModelRoutingPlan.consultantChatAdvice(mode: .bestFit, complexity: .deepReengineering) == WorkflowStageConfig(model: .carbon, thinkingLevel: "medium"))
-        // Cache-aware session stickiness: above 3,500 tokens, simple turn stays on cached Neon (low) instead of busting cache to Hydrogen
+        // Cache-aware session stickiness: above 3,500 tokens, simple turn stays on cached Neon (low) instead of busting cache to Helium
         #expect(
             ModelRoutingPlan.consultantChatAdvice(
                 mode: .bestFit,
@@ -35,17 +35,38 @@ struct BestFitRoutingTests {
             )
         )
 
-        #expect(ModelRoutingPlan.flourWebSearchResearch(mode: .bestFit) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium"))
-        #expect(ModelRoutingPlan.flourWebSearchVerification(mode: .bestFit, resolvedScope: .singleFlour) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low"))
-        #expect(ModelRoutingPlan.flourWebSearchVerification(mode: .bestFit, resolvedScope: .millLineup) == WorkflowStageConfig(model: .neon, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.flourWebSearchResearch(mode: .bestFit) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.flourWebSearchVerification(mode: .bestFit, resolvedScope: .singleFlour) == WorkflowStageConfig(model: .helium, thinkingLevel: "minimal"))
+        #expect(ModelRoutingPlan.flourWebSearchVerification(mode: .bestFit, resolvedScope: .millLineup) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
 
-        // Fast / Free Tier (Hydrogen + Flash-Lite)
-        #expect(ModelRoutingPlan.recipeAudit(mode: .fastFreeTier) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium"))
-        #expect(ModelRoutingPlan.recipeAudit(mode: .fastFreeTier, isComplexFormula: true) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "high"))
-        #expect(ModelRoutingPlan.auditFollowUp(mode: .fastFreeTier) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low"))
-        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .fastFreeTier, complexity: .deepReengineering) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium"))
+        // Fast / Free Tier (Helium + Flash-Lite)
+        #expect(ModelRoutingPlan.recipeAudit(mode: .fastFreeTier) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.recipeAudit(mode: .fastFreeTier, isComplexFormula: true) == WorkflowStageConfig(model: .helium, thinkingLevel: "high"))
+        #expect(ModelRoutingPlan.auditFollowUp(mode: .fastFreeTier) == WorkflowStageConfig(model: .helium, thinkingLevel: "low"))
+        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .fastFreeTier, complexity: .simple) == WorkflowStageConfig(model: .helium, thinkingLevel: "minimal"))
+        #expect(ModelRoutingPlan.consultantChatAdvice(mode: .fastFreeTier, complexity: .deepReengineering) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
         #expect(ModelRoutingPlan.consultantChatProposalExtraction(mode: .fastFreeTier).modelCode == "gemini-3.5-flash-lite")
-        #expect(ModelRoutingPlan.flourWebSearchVerification(mode: .fastFreeTier, resolvedScope: .millLineup) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low"))
+        #expect(ModelRoutingPlan.flourWebSearchVerification(mode: .fastFreeTier, resolvedScope: .millLineup) == WorkflowStageConfig(model: .helium, thinkingLevel: "minimal"))
+
+        // Legacy persisted "gemini-4-hydrogen" upgrades seamlessly to Helium while preserving legacy trace labels & pricing
+        #expect(GeminiAuditModel.fromPersistedRawValue("gemini-4-hydrogen") == .helium)
+        #expect(AIModelRoutingMode.fromPersistedRawValue("gemini-4-hydrogen") == .manualHelium)
+        let decodedModel = try? JSONDecoder().decode(GeminiAuditModel.self, from: Data("\"gemini-4-hydrogen\"".utf8))
+        let decodedMode = try? JSONDecoder().decode(AIModelRoutingMode.self, from: Data("\"gemini-4-hydrogen\"".utf8))
+        #expect(decodedModel == .helium)
+        #expect(decodedMode == .manualHelium)
+
+        let sampleUsage = AuditUsageStats(inputTokens: 1_000_000, outputTokens: 100_000, thoughtTokens: 0, totalTokens: 1_100_000)
+        let heliumTrace = WorkflowModelTrace(stages: [
+            WorkflowStageTrace(stageLabel: "Chat", modelName: "Gemini Helium", modelCode: GeminiAuditModel.helium.rawValue, usage: sampleUsage)
+        ])
+        let legacyHydrogenTrace = WorkflowModelTrace(stages: [
+            WorkflowStageTrace(stageLabel: "Chat", modelName: "Gemini 4 Hydrogen", modelCode: "gemini-4-hydrogen", usage: sampleUsage)
+        ])
+        #expect(heliumTrace.compactSummary == "Gemini Helium")
+        #expect(legacyHydrogenTrace.compactSummary == "Gemini 4 Hydrogen")
+        #expect(abs((heliumTrace.estimatedCostUSD ?? 0) - 2.25) < 1e-6)
+        #expect(abs((legacyHydrogenTrace.estimatedCostUSD ?? 0) - 2.25) < 1e-6)
     }
 
     @Test("API Key Validation Uses Gemini 3.5 Flash-Lite With Minimal Thinking")
@@ -60,12 +81,26 @@ struct BestFitRoutingTests {
 
     // MARK: - 2. Decisions API Parsing & SSE Tool Step Parsing
 
-    @Test("GeminiDecisionsResponse Parses noul, choice, score, and Zero-Output Usage")
+    @Test("GeminiDecisionsResponse Parses noul (Full 0...1 Range), choice, score, Request Model, and Zero-Output Usage")
     func decisionsResponseParsing() throws {
+        let reqBody = GeminiInteractionsClient.makeDecisionsRequestBody(
+            input: "De Zwaluw",
+            questions: [
+                "search_scope": .choice(
+                    instructions: "Single flour or mill lineup?",
+                    criteria: ["single_flour": "One flour", "mill_lineup": "Whole mill"]
+                )
+            ]
+        )
+        #expect(reqBody["model"] as? String == "gemini-decision-2")
+
         let json = """
         {
           "answers": {
-            "needs_web": { "type": "noul", "noul": 0.91, "confidence": 0.91 },
+            "needs_web": { "type": "noul", "noul": 0.9968, "confidence": 0.9968 },
+            "not_contradicted": { "type": "noul", "noul": 0.0032, "confidence": 0.9968 },
+            "exact_zero": { "type": "noul", "noul": 0.0, "confidence": 1.0 },
+            "exact_one": { "type": "noul", "noul": 1.0, "confidence": 1.0 },
             "complexity": {
               "type": "choice",
               "choice": "deep_reengineering",
@@ -76,7 +111,7 @@ struct BestFitRoutingTests {
               "type": "score",
               "score": 1.45,
               "probabilities": { "0": 0.1, "1": 0.35, "2": 0.55 },
-              "confidence": 0.55
+              "confidence": 0.72
             }
           },
           "usage": {
@@ -88,13 +123,30 @@ struct BestFitRoutingTests {
         """
 
         let resp = try GeminiDecisionsResponse.parse(from: Data(json.utf8))
-        #expect(resp.noul("needs_web")?.noul == 0.91)
+        #expect(resp.noul("needs_web")?.noul == 0.9968)
+        #expect(resp.noul("not_contradicted")?.noul == 0.0032)
+        #expect(resp.noul("exact_zero")?.noul == 0.0)
+        #expect(resp.noul("exact_zero")?.confidence == 1.0)
+        #expect(resp.noul("exact_one")?.noul == 1.0)
         #expect(resp.choice("complexity")?.choice == "deep_reengineering")
         #expect(resp.choice("complexity")?.confidence == 0.87)
         #expect(resp.answers["severity"]?.score == 1.45)
+        #expect(resp.answers["severity"]?.confidence == 0.72)
         #expect(resp.usage?.inputTokens == 210)
         #expect(resp.usage?.outputTokens == 0)
         #expect(resp.usage?.totalTokens == 210)
+
+        let d2Trace = WorkflowModelTrace(stages: [
+            WorkflowStageTrace(stageLabel: "Router", modelName: "Gemini Decision 2", modelCode: GeminiSpecializedModel.decision2, usage: resp.usage)
+        ])
+        #expect(d2Trace.compactSummary == "Decision 2")
+        #expect(abs((d2Trace.estimatedCostUSD ?? 0) - 0.000021) < 1e-9)
+
+        let legacyD1Trace = WorkflowModelTrace(stages: [
+            WorkflowStageTrace(stageLabel: "Router", modelName: "Gemini Decision 1", modelCode: GeminiSpecializedModel.decision1, usage: resp.usage)
+        ])
+        #expect(legacyD1Trace.compactSummary == "Decision 1")
+        #expect(abs((legacyD1Trace.estimatedCostUSD ?? 0) - 0.000021) < 1e-9)
     }
 
     @Test("SSE Parser Extracts url_context URLs, Citations, and code_execution Events")
@@ -125,7 +177,7 @@ struct BestFitRoutingTests {
         #expect(parser.collectedCitations.contains(where: { $0.url == "https://www.molinopasini.com/verde" }))
     }
 
-    // MARK: - 3. End-to-End Best-Fit Recipe Audit (Carbon -> Decision 1 -> Neon Refinement) & Neon Follow-Up
+    // MARK: - 3. End-to-End Best-Fit Recipe Audit (Carbon -> Decision 2 -> Neon Refinement) & Neon Follow-Up
 
     @Test("Best-Fit Recipe Audit Skips Code Execution When Solved, Applies Stateless Patch Refinement, and Seeds Cross-Model Follow-Up")
     func bestFitRecipeAuditAndCrossModelFollowUp() async throws {
@@ -275,15 +327,15 @@ struct BestFitRoutingTests {
             apiKey: "test-key"
         )
 
-        #expect(followUp.model == .neon)
+        #expect(followUp.model == .helium)
         #expect(followUp.text.contains("720 g"))
-        #expect(capturedModels.all() == ["gemini-4-carbon", "gemini-4-neon", "gemini-4-neon"])
+        #expect(capturedModels.all() == ["gemini-4-carbon", "gemini-helium", "gemini-helium"])
         #expect(capturedPrevIds.all().isEmpty) // Neither Stage 3 patch nor cross-model compact seed replayed Carbon's raw history!
     }
 
-    // MARK: - 4. End-to-End Best-Fit Baker Chat (Decision 1 Router + Dynamic Web Search + Proposal Gate + Hydrogen Schema)
+    // MARK: - 4. End-to-End Best-Fit Baker Chat (Decision 2 Router + Dynamic Web Search + Proposal Gate + Flash-Lite Schema)
 
-    @Test("Best-Fit Baker Chat Routes Conceptual Q to Hydrogen and Skips Stage 2 Proposal Extraction")
+    @Test("Best-Fit Baker Chat Routes Conceptual Q to Helium and Skips Stage 2 Proposal Extraction")
     func bestFitBakerChatSkipsExtractionOnInfoReply() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockBestFitURLProtocol.self]
@@ -360,12 +412,12 @@ struct BestFitRoutingTests {
             apiKey: "test-key"
         )
 
-        #expect(result.modelUsed == .hydrogen)
+        #expect(result.modelUsed == .helium)
         #expect(result.proposals.isEmpty)
         #expect(interactionCalls.value() == 1) // Stage 2 was completely skipped!
         #expect(decisionCalls.value() == 0)    // Both Stage 0 & Stage 2a skipped via zero-token local gates!
-        #expect(capturedModels.all() == ["gemini-4-hydrogen"])
-        #expect(result.modelTrace.compactSummary == "Gemini 4 Hydrogen")
+        #expect(capturedModels.all() == ["gemini-helium"])
+        #expect(result.modelTrace.compactSummary == "Gemini Helium")
     }
 
     @Test("Best-Fit Baker Chat Routes Deep Re-Engineering With Web Search to Carbon and Extracts Proposals With Pruned Flash-Lite Schema")
@@ -496,9 +548,9 @@ struct BestFitRoutingTests {
         #expect(capturedModels.all() == ["gemini-4-carbon", "gemini-3.5-flash-lite"])
     }
 
-    // MARK: - 5. End-to-End Best-Fit Flour Search (Decision 1 Scope -> Hydrogen Search+URL -> Carbon Verify -> Decision 1 Grounding & Dedup)
+    // MARK: - 5. End-to-End Best-Fit Flour Search (Decision 2 Scope -> Helium Search+URL -> Helium Verify -> Decision 2 Grounding & Dedup)
 
-    @Test("Best-Fit Flour Web Search Runs Stateless Hydrogen Research -> Neon Verification Without Raw HTML Replay, Plus Targeted Decision 1 Audit")
+    @Test("Best-Fit Flour Web Search Runs Stateless Helium Research -> Helium Verification Without Raw HTML Replay, Plus Targeted Decision 2 Audit")
     func bestFitFlourSearchFullPipeline() async throws {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockBestFitURLProtocol.self]
@@ -518,7 +570,7 @@ struct BestFitRoutingTests {
         MockBestFitURLProtocol.setHandler(for: decisionsURL) { _ in
             let idx = decisionCalls.next()
             let json: String
-            // Ambiguous query "De Zwaluw" invokes Stage 0 Decision 1; Stage 3 runs on call #2
+            // Ambiguous query "De Zwaluw" invokes Stage 0 Decision 2; Stage 3 runs on call #2
             if idx == 1 {
                 json = """
                 {
@@ -707,10 +759,10 @@ struct BestFitRoutingTests {
         #expect(stage1UsedURLContext.value() == true)
         #expect(stage1StoredFalse.value() == true)
         #expect(stage2WasStatelessWithDossier.value() == true)
-        // Stage 1 dossier had complete specs -> Stage 2 adaptively downgrades from Neon (medium) to Hydrogen (low)!
-        #expect(capturedModels.all() == ["gemini-4-hydrogen", "gemini-4-hydrogen"])
+        // Stage 1 dossier had complete specs -> Stage 2 uses Helium (minimal)!
+        #expect(capturedModels.all() == ["gemini-helium", "gemini-helium"])
         #expect(result.fetchedURLs.count == 2)
-        #expect(result.flours.count == 2) // Duplicate [2] filtered by Decision 1!
+        #expect(result.flours.count == 2) // Duplicate [2] filtered by Decision 2!
         #expect(result.skippedExistingCount == 1)
         #expect(result.strippedUngroundedSpecCount == 2) // W=240 and "Type 630" stripped from Spelt!
         #expect(result.flours[0].wValue == 290)
@@ -829,7 +881,7 @@ struct BestFitRoutingTests {
         #expect(result.flours.first?.wValue == 280)
     }
 
-    @Test("Bread-Baking Filter Discards Non-Bread Flours Early Locally and Via Decision 1 While Keeping Bread & Blending Flours")
+    @Test("Bread-Baking Filter Discards Non-Bread Flours Early Locally and Via Decision 2 While Keeping Bread & Blending Flours")
     func breadSuitabilityFilterDiscardsNonBreadEarly() async throws {
         // 1. Prompt guidance and Stage 1/2 system instructions discard non-bread flours right from discovery
         #expect(FlourSearchMode.millLineup.promptGuidance.contains("BREAD-BAKING"))
@@ -868,7 +920,7 @@ struct BestFitRoutingTests {
         }
 
         // 4. End-to-end pipeline: local filter discards "Pannenkoekenmeel" BEFORE Stage 3,
-        //    and Decision 1 `bread_1` discards a subtler non-bread "Special Bloem" (pBread = 0.14)
+        //    and Decision 2 `bread_1` discards a subtler non-bread "Special Bloem" (pBread = 0.14)
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [MockBestFitURLProtocol.self]
         let session = URLSession(configuration: config)
@@ -1011,7 +1063,7 @@ struct BestFitRoutingTests {
 
         #expect(result.flours.count == 1)
         #expect(result.flours.first?.name == "Tarwebloem Patent")
-        #expect(result.skippedNonBreadCount == 2) // 1 local (Pannenkoekenmeel) + 1 Decision 1 (Fijne Special Bloem)
+        #expect(result.skippedNonBreadCount == 2) // 1 local (Pannenkoekenmeel) + 1 Decision 2 (Fijne Special Bloem)
     }
 
     @Test("Statutory Spec Enricher Fills European Type Ash % and Whole-Grain Extraction % Without Overwriting Spec-Sheet Values")
@@ -1321,12 +1373,12 @@ struct BestFitRoutingTests {
         )
         #expect(unknownExcluded.isEmpty)
 
-        // 2. Local scope classifier resolves unambiguous queries without a Decision 1 call
+        // 2. Local scope classifier resolves unambiguous queries without a Decision 2 call
         #expect(FlourWebSearchPromptBuilder.classifyScopeLocally("Windkorenmolen De Zwaluw flours") == .millLineup)
         #expect(FlourWebSearchPromptBuilder.classifyScopeLocally("Drax Mühle Weizen & Dinkel") == .millLineup)
         #expect(FlourWebSearchPromptBuilder.classifyScopeLocally("Molino Pasini Tipo 00 Verde") == .singleFlour)
         #expect(FlourWebSearchPromptBuilder.classifyScopeLocally("Foricher T65") == .singleFlour)
-        #expect(FlourWebSearchPromptBuilder.classifyScopeLocally("De Zwaluw") == nil) // ambiguous -> Decision 1
+        #expect(FlourWebSearchPromptBuilder.classifyScopeLocally("De Zwaluw") == nil) // ambiguous -> Decision 2
 
         // 3. Deterministic clear-bread & unmeasurable-W detection
         let t65 = DiscoveredFlourCandidate(brand: "Foricher", name: "Bagatelle T65", country: "France", classification: "T65", grainType: .wheat, proteinPercent: 11.5)
@@ -1438,16 +1490,16 @@ struct BestFitRoutingTests {
 
     @Test("Tier 3 Optimizations: Adaptive Flour Stage 2 Downgrade, Hidden Thinking Summaries Off, and Output Ceilings")
     func adaptiveFlourStage2AndHiddenThinkingSummaries() {
-        // Adaptive Mill-Lineup Stage 2 routing: Hydrogen (low) when Stage 1 dossier is complete, Neon (medium) when search gaps exist
+        // Adaptive Mill-Lineup Stage 2 routing: Helium (minimal) when Stage 1 dossier is complete, Helium (medium) when search gaps exist
         let leanStage2 = ModelRoutingPlan.flourWebSearchVerification(mode: .bestFit, resolvedScope: .millLineup, needsFollowUpSearch: false)
-        #expect(leanStage2 == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low"))
+        #expect(leanStage2 == WorkflowStageConfig(model: .helium, thinkingLevel: "minimal"))
 
         let deepStage2 = ModelRoutingPlan.flourWebSearchVerification(mode: .bestFit, resolvedScope: .millLineup, needsFollowUpSearch: true)
-        #expect(deepStage2 == WorkflowStageConfig(model: .neon, thinkingLevel: "medium"))
+        #expect(deepStage2 == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
 
         // Hidden Stage 2 verification omits thinking_summaries by default
         let verifyBody = GeminiInteractionsClient.makeFlourVerificationRequestBody(
-            model: .hydrogen,
+            model: .helium,
             thinkingLevel: "low",
             previousInteractionId: nil,
             systemInstruction: FlourWebSearchPromptBuilder.verificationSystemInstruction,
@@ -1459,7 +1511,7 @@ struct BestFitRoutingTests {
 
         // Stage 1 Auto-Fill with includeThinkingSummaries: false omits thinking_summaries and honors maxOutputTokens
         let stage1Body = GeminiInteractionsClient.makeFlourWebSearchRequestBody(
-            model: .hydrogen,
+            model: .helium,
             systemInstruction: FlourWebSearchPromptBuilder.singleFlourSystemInstruction,
             userPrompt: "Caputo Manitoba",
             includeStructuredSchema: true,
@@ -1490,12 +1542,12 @@ struct BestFitRoutingTests {
 
     @Test("Tier 3 Optimizations: Baker Chat Zero-Token Local Pre-Router and Proposal Pre-Gate")
     func bakerChatLocalPreRoutingAndProposalPreGate() {
-        // Unmistakable simple glossary & conversion queries bypass Stage 0 Decision 1
+        // Unmistakable simple glossary & conversion queries bypass Stage 0 Decision 2
         #expect(BakerChatPromptBuilder.classifyTurnLocally("What is autolyse?")?.complexity == .simple)
         #expect(BakerChatPromptBuilder.classifyTurnLocally("What is autolyse?")?.needsWebSearch == false)
         #expect(BakerChatPromptBuilder.classifyTurnLocally("Convert 5g fresh yeast to instant yeast")?.complexity == .simple)
 
-        // Recipe edits, troubleshooting, and commercial flour lookups defer to Decision 1
+        // Recipe edits, troubleshooting, and commercial flour lookups defer to Decision 2
         #expect(BakerChatPromptBuilder.classifyTurnLocally("Adjust my recipe hydration for 18C kitchen") == nil)
         #expect(BakerChatPromptBuilder.classifyTurnLocally("What is the W value of Caputo Cuoco?") == nil)
         #expect(BakerChatPromptBuilder.classifyTurnLocally("Why did my dough collapse during bulk?") == nil)
@@ -1582,7 +1634,7 @@ struct BestFitRoutingTests {
         )
         let liveSearch = FlourWebSearchResult(
             interactionId: "v1_flour_1",
-            model: .hydrogen,
+            model: .helium,
             query: "De Zwaluw",
             resolvedMode: .millLineup,
             summary: "Found 1 flour.",
@@ -1617,9 +1669,9 @@ struct BestFitRoutingTests {
     @Test("Two-Phase Mill Lineup Routing, Stage Lists, and DB-Independent Catalog Cache")
     func twoPhaseMillLineupRoutingStagesAndCaches() throws {
         // Routing across all 5 modes
-        #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .bestFit) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium"))
-        #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .fastFreeTier) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium"))
-        #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .manualHydrogen) == WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .bestFit) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .fastFreeTier) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
+        #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .manualHelium) == WorkflowStageConfig(model: .helium, thinkingLevel: "medium"))
         #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .manualNeon) == WorkflowStageConfig(model: .neon, thinkingLevel: "medium"))
         #expect(ModelRoutingPlan.flourLineupCatalogDiscovery(mode: .manualCarbon) == WorkflowStageConfig(model: .carbon, thinkingLevel: "medium"))
 
@@ -1635,7 +1687,7 @@ struct BestFitRoutingTests {
         let entry2 = DiscoveredCatalogFlour(brand: "Shipton Mill", name: "Organic Light Rye", grainType: .rye, isOrganic: true)
         let catalog = MillLineupCatalogResult(
             interactionId: "v1_cat_1",
-            model: .hydrogen,
+            model: .helium,
             query: "Shipton Mill",
             millName: "Shipton Mill",
             country: "United Kingdom",
@@ -1742,7 +1794,7 @@ struct BestFitRoutingTests {
         )
 
         #expect(callCounter.value() == 2) // 400 -> automatic fallback succeeded!
-        #expect(capturedModels.all() == ["gemini-4-hydrogen", "gemini-4-hydrogen"])
+        #expect(capturedModels.all() == ["gemini-helium", "gemini-helium"])
         #expect(catalog.millName == "Test Artisan Mill")
         #expect(catalog.flours.count == 15) // >12 flours returned without any artificial cap!
         #expect(catalog.skippedNonBreadCount == 1) // Cakebloem Banket filtered deterministically

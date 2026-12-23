@@ -99,7 +99,7 @@ public final class AgenticChatRunner: Sendable {
         var combinedThoughts: [String] = []
         var didMutateWorkspaceOrDB = false
 
-        // Stage 0: Model Complexity Routing (Local fast-path -> Decision 1 -> Best Fit)
+        // Stage 0: Model Complexity Routing (Local fast-path -> Decision 2 -> Best Fit)
         let complexity = await resolveComplexity(
             question: question,
             recipeContext: recipeContext,
@@ -637,7 +637,7 @@ public final class AgenticChatRunner: Sendable {
             return local.complexity
         }
 
-        // Fast-path simple read-only DB listing/inventory queries directly to Hydrogen (low thinking)
+        // Fast-path simple read-only DB listing/inventory queries directly to Helium (minimal thinking)
         if Self.isPureInventoryListingQuery(question) {
             stages.append(WorkflowStageTrace(
                 stageLabel: "Router",
@@ -648,7 +648,7 @@ public final class AgenticChatRunner: Sendable {
             return .simple
         }
 
-        // If user explicitly asks for multi-step DB/crawl/plan operations, route directly to standard (Neon) without an extra Decision 1 latency hop
+        // If user explicitly asks for multi-step DB/crawl/plan operations, route directly to standard (Neon) without an extra Decision 2 latency hop
         let lower = question.lowercased()
         let multiStepSignals = ["crawl", "scrape", "add to my", "save to my", "delete ", "flour db", "flour database", "recipes database", "saved recipes", "remember that", "log my bake"]
         if multiStepSignals.contains(where: { lower.contains($0) }) {
@@ -690,8 +690,8 @@ public final class AgenticChatRunner: Sendable {
             }()
             stages.append(WorkflowStageTrace(
                 stageLabel: "Router",
-                modelName: "Gemini Decision 1",
-                modelCode: GeminiSpecializedModel.decision1,
+                modelName: "Gemini Decision 2",
+                modelCode: GeminiSpecializedModel.decision2,
                 detail: chosen.rawValue,
                 usage: resp.usage
             ))
@@ -741,8 +741,8 @@ public final class AgenticChatRunner: Sendable {
                 )
                 stages.append(WorkflowStageTrace(
                     stageLabel: "Proposal Gate",
-                    modelName: "Gemini Decision 1",
-                    modelCode: GeminiSpecializedModel.decision1,
+                    modelName: "Gemini Decision 2",
+                    modelCode: GeminiSpecializedModel.decision2,
                     detail: hasChanges ? "changes detected" : "info only",
                     usage: gateResp.usage
                 ))
@@ -833,7 +833,7 @@ public final class AgenticChatRunner: Sendable {
 
     /// True for straightforward read-only inventory queries (e.g. "list all flour names in the flour database",
     /// "show all my saved recipes", "list the current active recipe", "what memories do you have")
-    /// that should run fast on Hydrogen and skip proposal extraction.
+    /// that should run fast on Helium and skip proposal extraction.
     static func isPureInventoryListingQuery(_ question: String) -> Bool {
         let lower = question.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty, lower.count <= 160 else { return false }

@@ -145,8 +145,9 @@ public final class RecipeAuditViewModel {
 
     // MARK: - Presentation & Settings
 
-    public var isInspectorPresented: Bool = true
+    public let isInspectorPresented: Bool = true
     public var activeTab: AIInspectorTab = .chat
+    public var composerFocusTrigger: Int = 0
     public var isSettingsSheetPresented: Bool = false
     public var activeSettingsSection: AISettingsSection = .general
     public var isContextExpanded: Bool = true
@@ -173,18 +174,11 @@ public final class RecipeAuditViewModel {
         }
     }
 
-    public func toggleInspector(tab: AIInspectorTab) {
-        if isInspectorPresented && activeTab == tab {
-            isInspectorPresented = false
-        } else {
-            activeTab = tab
-            isInspectorPresented = true
-        }
-    }
-
     public func openInspector(tab: AIInspectorTab) {
         activeTab = tab
-        isInspectorPresented = true
+        if tab == .chat {
+            composerFocusTrigger += 1
+        }
     }
 
     // MARK: - API Key State
@@ -332,14 +326,14 @@ public final class RecipeAuditViewModel {
         }
 
         if let rawRouting = UserDefaults.standard.string(forKey: Self.routingModeDefaultsKey),
-           let savedRouting = AIModelRoutingMode(rawValue: rawRouting) {
+           let savedRouting = AIModelRoutingMode.fromPersistedRawValue(rawRouting) {
             self.routingMode = savedRouting
         } else {
             self.routingMode = .bestFit
         }
 
         if let rawModel = UserDefaults.standard.string(forKey: Self.modelDefaultsKey),
-           let savedModel = GeminiAuditModel(rawValue: rawModel) {
+           let savedModel = GeminiAuditModel.fromPersistedRawValue(rawModel) {
             self.selectedModel = savedModel
         } else {
             self.selectedModel = .carbon
@@ -597,7 +591,7 @@ public final class RecipeAuditViewModel {
         // Model-calibrated expected thinking time for smooth asymptotic progress
         let expectedThinkingSeconds: Double = {
             switch model {
-            case .hydrogen: return 5.5
+            case .helium: return 4.0
             case .neon: return 10.0
             case .carbon: return 16.0
             }

@@ -44,11 +44,14 @@ struct RecipeFlourBlendCard: View {
                     .background((isBalanced ? Color.blendTeal : Color.orange).opacity(0.12), in: Capsule())
                 }
 
-                Button("Database…") {
-                    viewModel.openFlourDatabase()
+                Button {
+                    viewModel.openFlourDatabase(selecting: metrics.components.first?.flourID)
+                } label: {
+                    Label("Flour DB", systemImage: "leaf")
+                        .font(.caption.weight(.medium))
                 }
-                .buttonStyle(.link)
-                .font(.caption)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Open the Flour Brand Properties Database to view, add, modify, or delete flours (⇧⌘F)")
             }
 
@@ -494,24 +497,13 @@ struct FlourBlendAnalysisCard: View {
         let netFlour = solved.netFlour?.value
 
         VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("SELECTED FLOUR BLEND & TECHNICAL PROFILE")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color.blendTeal)
-                    Text("Per-flour scaling & weighted rheological specs sent to AI Check and Baker Chat")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    viewModel.openFlourDatabase(selecting: metrics.components.first?.flourID)
-                } label: {
-                    Label("Flour DB", systemImage: "leaf")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("SELECTED FLOUR BLEND & TECHNICAL PROFILE")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.blendTeal)
+                Text("Per-flour scaling & weighted rheological specs sent to AI Check and Baker Chat")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             // Table Header

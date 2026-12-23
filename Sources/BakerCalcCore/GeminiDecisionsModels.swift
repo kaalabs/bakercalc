@@ -1,8 +1,8 @@
 import Foundation
 
-/// A typed question submitted to the Gemini Decisions API (`POST /v1beta/decisions` with `gemini-decision-1`).
+/// A typed question submitted to the Gemini Decisions API (`POST /v1beta/decisions` with `gemini-decision-2`).
 public enum GeminiDecisionQuestion: Equatable, Sendable {
-    /// Calibrated yes/no probability (`0.01...0.99`).
+    /// Calibrated yes/no probability (`0.0...1.0`).
     case noul(
         instructions: String,
         trueDescription: String? = nil,
@@ -51,10 +51,10 @@ public enum GeminiDecisionQuestion: Equatable, Sendable {
     }
 }
 
-/// Calibrated answer returned by `gemini-decision-1` for a single decision question.
+/// Calibrated answer returned by `gemini-decision-2` for a single decision question.
 public struct GeminiDecisionAnswer: Equatable, Sendable {
     public let type: String
-    /// Yes probability (`0.01...0.99`) for `noul` questions.
+    /// Yes probability (`0.0...1.0`) for `noul` questions.
     public let noul: Double?
     /// Top option key for `choice` questions.
     public let choice: String?
@@ -62,7 +62,7 @@ public struct GeminiDecisionAnswer: Equatable, Sendable {
     public let score: Double?
     /// Per-option or per-level probability map.
     public let probabilities: [String: Double]?
-    /// Model calibration confidence (`0.0...1.0`).
+    /// Model calibration confidence (`0.5...1.0` for `noul`; clustering-based around `score` for `score` on `gemini-decision-2`).
     public let confidence: Double
 
     public init(
@@ -82,7 +82,7 @@ public struct GeminiDecisionAnswer: Equatable, Sendable {
     }
 }
 
-/// Complete response from `POST /v1beta/decisions` (`gemini-decision-1`, 0 output tokens).
+/// Complete response from `POST /v1beta/decisions` (`gemini-decision-2`, 0 output tokens).
 public struct GeminiDecisionsResponse: Equatable, Sendable {
     public let answers: [String: GeminiDecisionAnswer]
     public let usage: AuditUsageStats?
@@ -158,7 +158,7 @@ public struct GeminiDecisionsResponse: Equatable, Sendable {
     }
 }
 
-/// Pre-turn routing judgment from `gemini-decision-1` for AI Baker Consultant Chat.
+/// Pre-turn routing judgment from `gemini-decision-2` for AI Baker Consultant Chat.
 public struct BakerChatRoutingDecision: Equatable, Sendable {
     public let complexity: ChatTurnComplexity
     public let needsWebSearch: Bool
@@ -178,7 +178,7 @@ public struct BakerChatRoutingDecision: Equatable, Sendable {
     }
 }
 
-/// Post-turn proposal gate judgment from `gemini-decision-1` for AI Baker Consultant Chat.
+/// Post-turn proposal gate judgment from `gemini-decision-2` for AI Baker Consultant Chat.
 public struct BakerChatProposalGateDecision: Equatable, Sendable {
     public let hasConcreteChanges: Bool
     public let changesFormula: Bool

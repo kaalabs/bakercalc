@@ -1203,7 +1203,7 @@ struct AIFlourWebSearchSheet: View {
                             .padding(.vertical, 2)
                             .background(Color.orange.opacity(0.15), in: Capsule())
                             .foregroundStyle(.orange)
-                            .help("Decision 1 flagged this flour as a likely wording/language variant of an existing database entry. Unchecked by default — check if you still want to add it.")
+                            .help("Decision 2 flagged this flour as a likely wording/language variant of an existing database entry. Unchecked by default — check if you still want to add it.")
                     } else {
                         Text("New")
                             .font(.system(size: 10, weight: .semibold))

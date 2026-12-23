@@ -5,23 +5,48 @@ public enum GeminiSpecializedModel {
     /// Fastest, lowest-cost model for lightweight pings and connectivity checks (`v1/interactions`).
     public static let flashLite = "gemini-3.5-flash-lite"
     /// Calibrated zero-output-token decision model for routing, gating, and grounding checks (`v1beta/decisions`).
+    public static let decision2 = "gemini-decision-2"
+    /// Previous-generation decision model (retained for legacy trace display and cost attribution).
     public static let decision1 = "gemini-decision-1"
+    /// Human-readable display names for the active Decisions API model.
+    public static let decisionDisplayName = "Gemini Decision 2"
+    public static let decisionShortName = "Decision 2"
 }
 
 /// Controls how BakerCalc assigns Gemini models across workflows and workflow stages.
 public enum AIModelRoutingMode: String, CaseIterable, Identifiable, Codable, Sendable {
     /// Automatically pairs the optimal model, thinking level, tools, and Decisions API gates for each stage.
     case bestFit = "best_fit"
-    /// Routes all reasoning stages to Gemini 4 Hydrogen + Decision 1 + Flash-Lite (Free & Paid tier compatible).
+    /// Routes all reasoning stages to Gemini Helium + Decision 2 + Flash-Lite (Free & Paid tier compatible).
     case fastFreeTier = "fast_free_tier"
     /// Pins reasoning stages to Gemini 4 Carbon.
     case manualCarbon = "gemini-4-carbon"
     /// Pins reasoning stages to Gemini 4 Neon.
     case manualNeon = "gemini-4-neon"
-    /// Pins reasoning stages to Gemini 4 Hydrogen.
-    case manualHydrogen = "gemini-4-hydrogen"
+    /// Pins reasoning stages to Gemini Helium.
+    case manualHelium = "gemini-helium"
 
     public var id: String { rawValue }
+
+    /// Decodes persisted `UserDefaults` or legacy JSON values, seamlessly upgrading `"gemini-4-hydrogen"` to `.manualHelium`.
+    public static func fromPersistedRawValue(_ raw: String) -> AIModelRoutingMode? {
+        if raw == "gemini-4-hydrogen" {
+            return .manualHelium
+        }
+        return AIModelRoutingMode(rawValue: raw)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let mapped = Self.fromPersistedRawValue(raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown AIModelRoutingMode raw value: \(raw)"
+            )
+        }
+        self = mapped
+    }
 
     public var displayName: String {
         switch self {
@@ -29,7 +54,7 @@ public enum AIModelRoutingMode: String, CaseIterable, Identifiable, Codable, Sen
         case .fastFreeTier: return "Fast / Free Tier"
         case .manualCarbon: return "Pin: Gemini 4 Carbon"
         case .manualNeon: return "Pin: Gemini 4 Neon"
-        case .manualHydrogen: return "Pin: Gemini 4 Hydrogen"
+        case .manualHelium: return "Pin: Gemini Helium"
         }
     }
 
@@ -39,7 +64,7 @@ public enum AIModelRoutingMode: String, CaseIterable, Identifiable, Codable, Sen
         case .fastFreeTier: return "Fast / Free"
         case .manualCarbon: return "Gemini 4 Carbon"
         case .manualNeon: return "Gemini 4 Neon"
-        case .manualHydrogen: return "Gemini 4 Hydrogen"
+        case .manualHelium: return "Gemini Helium"
         }
     }
 
@@ -49,22 +74,22 @@ public enum AIModelRoutingMode: String, CaseIterable, Identifiable, Codable, Sen
         case .fastFreeTier: return "Free-Tier Ready"
         case .manualCarbon: return "Pinned"
         case .manualNeon: return "Pinned"
-        case .manualHydrogen: return "Pinned"
+        case .manualHelium: return "Pinned"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .bestFit:
-            return "Matches Carbon, Neon, Hydrogen, Decision 1 & Flash-Lite to each stage for peak output quality"
+            return "Matches Carbon, Neon, Helium, Decision 2 & Flash-Lite to each stage for peak quality & speed"
         case .fastFreeTier:
-            return "Uses Gemini 4 Hydrogen + Decision 1 across workflows — fast, low-cost, and works on Free API keys"
+            return "Uses Gemini Helium + Decision 2 across workflows — ultra-fast, low-cost, and works on Free API keys"
         case .manualCarbon:
             return "Forces Gemini 4 Carbon for all reasoning stages"
         case .manualNeon:
             return "Forces Gemini 4 Neon for all reasoning stages"
-        case .manualHydrogen:
-            return "Forces Gemini 4 Hydrogen for all reasoning stages"
+        case .manualHelium:
+            return "Forces Gemini Helium for all reasoning stages"
         }
     }
 
@@ -73,16 +98,16 @@ public enum AIModelRoutingMode: String, CaseIterable, Identifiable, Codable, Sen
         case .bestFit, .fastFreeTier: return nil
         case .manualCarbon: return .carbon
         case .manualNeon: return .neon
-        case .manualHydrogen: return .hydrogen
+        case .manualHelium: return .helium
         }
     }
 
-    /// True when the routing mode uses `gemini-decision-1` for routing, gating, and grounding verification.
+    /// True when the routing mode uses `gemini-decision-2` for routing, gating, and grounding verification.
     public var usesDecisionsAPI: Bool {
         switch self {
         case .bestFit, .fastFreeTier:
             return true
-        case .manualCarbon, .manualNeon, .manualHydrogen:
+        case .manualCarbon, .manualNeon, .manualHelium:
             return true
         }
     }
@@ -92,12 +117,12 @@ public enum AIModelRoutingMode: String, CaseIterable, Identifiable, Codable, Sen
         switch model {
         case .carbon: return .manualCarbon
         case .neon: return .manualNeon
-        case .hydrogen: return .manualHydrogen
+        case .helium: return .manualHelium
         }
     }
 }
 
-/// Complexity tier classified by `gemini-decision-1` before a Baker Consultant Chat turn.
+/// Complexity tier classified by `gemini-decision-2` before a Baker Consultant Chat turn.
 public enum ChatTurnComplexity: String, Codable, Equatable, Sendable {
     /// Quick factual lookup, conversion, or short terminology question.
     case simple
@@ -163,7 +188,7 @@ public struct WorkflowModelTrace: Equatable, Sendable {
         self.stages = stages
     }
 
-    /// Compact human-readable pipeline summary (e.g., `"Neon → Decision 1"` or `"Hydrogen → Neon → Decision 1"`).
+    /// Compact human-readable pipeline summary (e.g., `"Neon → Decision 2"` or `"Helium → Decision 2"`).
     public var compactSummary: String {
         var uniqueShortNames: [String] = []
         for stage in stages where stage.modelCode != "local" {
@@ -205,7 +230,9 @@ public struct WorkflowModelTrace: Equatable, Sendable {
         switch modelCode {
         case GeminiAuditModel.carbon.rawValue: return "Gemini 4 Carbon"
         case GeminiAuditModel.neon.rawValue: return "Gemini 4 Neon"
-        case GeminiAuditModel.hydrogen.rawValue: return "Gemini 4 Hydrogen"
+        case GeminiAuditModel.helium.rawValue: return "Gemini Helium"
+        case "gemini-4-hydrogen": return "Gemini 4 Hydrogen"
+        case GeminiSpecializedModel.decision2: return GeminiSpecializedModel.decisionShortName
         case GeminiSpecializedModel.decision1: return "Decision 1"
         case GeminiSpecializedModel.flashLite: return "3.5 Flash-Lite"
         default: return fallback
@@ -253,23 +280,21 @@ public enum ModelRoutingPlan {
                 ? WorkflowStageConfig(model: .carbon, thinkingLevel: "medium")
                 : WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
         case .fastFreeTier:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: isComplexFormula ? "high" : "medium")
+            return WorkflowStageConfig(model: .helium, thinkingLevel: isComplexFormula ? "high" : "medium")
         case .manualCarbon:
             return WorkflowStageConfig(model: .carbon, thinkingLevel: isComplexFormula ? "high" : "medium")
         case .manualNeon:
             return WorkflowStageConfig(model: .neon, thinkingLevel: isComplexFormula ? "high" : "medium")
-        case .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium")
+        case .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
         }
     }
 
-    /// Optional targeted consistency refinement pass after Recipe Check if Decision 1 flags a gap.
+    /// Optional targeted consistency refinement pass after Recipe Check if Decision 2 flags a gap.
     public static func recipeAuditRefinement(mode: AIModelRoutingMode) -> WorkflowStageConfig {
         switch mode {
-        case .bestFit:
-            return WorkflowStageConfig(model: .neon, thinkingLevel: "low")
-        case .fastFreeTier, .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+        case .bestFit, .fastFreeTier, .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "low")
         case .manualCarbon:
             return WorkflowStageConfig(model: .carbon, thinkingLevel: "low")
         case .manualNeon:
@@ -281,20 +306,20 @@ public enum ModelRoutingPlan {
     public static func auditFollowUp(mode: AIModelRoutingMode) -> WorkflowStageConfig {
         switch mode {
         case .bestFit:
-            return WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
         case .fastFreeTier:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "low")
         case .manualCarbon:
             return WorkflowStageConfig(model: .carbon, thinkingLevel: "medium")
         case .manualNeon:
             return WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
-        case .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+        case .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "low")
         }
     }
 
     /// Stage 1 of AI Baker Consultant Chat: Interactive baking advice, routed by question complexity
-    /// with cache-aware session stickiness so multi-turn threads keep hitting Gemini 4's 95%-off implicit cache.
+    /// with cache-aware session stickiness so multi-turn threads keep hitting Gemini's 95%-off implicit cache.
     public static func consultantChatAdvice(
         mode: AIModelRoutingMode,
         complexity: ChatTurnComplexity,
@@ -306,9 +331,9 @@ public enum ModelRoutingPlan {
             let base: WorkflowStageConfig
             switch complexity {
             case .simple:
-                base = WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+                base = WorkflowStageConfig(model: .helium, thinkingLevel: "minimal")
             case .standard:
-                base = WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
+                base = WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
             case .deepReengineering:
                 base = WorkflowStageConfig(model: .carbon, thinkingLevel: "medium")
             }
@@ -328,16 +353,16 @@ public enum ModelRoutingPlan {
         case .fastFreeTier:
             switch complexity {
             case .simple:
-                return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+                return WorkflowStageConfig(model: .helium, thinkingLevel: "minimal")
             case .standard, .deepReengineering:
-                return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium")
+                return WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
             }
         case .manualCarbon:
             return WorkflowStageConfig(model: .carbon, thinkingLevel: complexity == .simple ? "low" : "medium")
         case .manualNeon:
             return WorkflowStageConfig(model: .neon, thinkingLevel: complexity == .simple ? "low" : "medium")
-        case .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: complexity == .simple ? "low" : "medium")
+        case .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: complexity == .simple ? "minimal" : "medium")
         }
     }
 
@@ -351,11 +376,11 @@ public enum ModelRoutingPlan {
                 displayName: "Gemini 3.5 Flash-Lite",
                 thinkingLevel: "minimal"
             )
-        case .manualHydrogen:
+        case .manualHelium:
             return ExtractionStageConfig(
-                modelCode: GeminiAuditModel.hydrogen.rawValue,
-                displayName: GeminiAuditModel.hydrogen.displayName,
-                thinkingLevel: "low"
+                modelCode: GeminiAuditModel.helium.rawValue,
+                displayName: GeminiAuditModel.helium.displayName,
+                thinkingLevel: "minimal"
             )
         case .manualNeon:
             return ExtractionStageConfig(
@@ -377,8 +402,8 @@ public enum ModelRoutingPlan {
         mode: AIModelRoutingMode
     ) -> WorkflowStageConfig {
         switch mode {
-        case .bestFit, .fastFreeTier, .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium")
+        case .bestFit, .fastFreeTier, .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
         case .manualNeon:
             return WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
         case .manualCarbon:
@@ -392,8 +417,8 @@ public enum ModelRoutingPlan {
         resolvedScope: FlourSearchMode = .auto
     ) -> WorkflowStageConfig {
         switch mode {
-        case .bestFit, .fastFreeTier, .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "medium")
+        case .bestFit, .fastFreeTier, .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
         case .manualNeon:
             return WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
         case .manualCarbon:
@@ -402,8 +427,8 @@ public enum ModelRoutingPlan {
     }
 
     /// Stage 2 of Flour Web Search: Stateless factual verification, cross-language dedup & strict JSON structuring.
-    /// In `.bestFit`, when Stage 1 already gathered complete specs (`needsFollowUpSearch == false`),
-    /// downgrades mill-lineup structuring from `Neon (medium)` to `Hydrogen (low)` (50–70% cheaper; Stage 3 Decision 1 still guards accuracy).
+    /// In `.bestFit`, uses `Helium (minimal)` for single-flour or complete-dossier structuring (0 thought tokens, guarded by Stage 3 Decision 2),
+    /// and `Helium (medium)` when follow-up searches are still required for a mill lineup.
     public static func flourWebSearchVerification(
         mode: AIModelRoutingMode,
         resolvedScope: FlourSearchMode,
@@ -413,14 +438,14 @@ public enum ModelRoutingPlan {
         case .bestFit:
             switch resolvedScope {
             case .singleFlour:
-                return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+                return WorkflowStageConfig(model: .helium, thinkingLevel: "minimal")
             case .millLineup, .auto:
                 return needsFollowUpSearch
-                    ? WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
-                    : WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+                    ? WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
+                    : WorkflowStageConfig(model: .helium, thinkingLevel: "minimal")
             }
-        case .fastFreeTier, .manualHydrogen:
-            return WorkflowStageConfig(model: .hydrogen, thinkingLevel: "low")
+        case .fastFreeTier, .manualHelium:
+            return WorkflowStageConfig(model: .helium, thinkingLevel: "minimal")
         case .manualNeon:
             return WorkflowStageConfig(model: .neon, thinkingLevel: "low")
         case .manualCarbon:
@@ -430,7 +455,7 @@ public enum ModelRoutingPlan {
 
     private static func tierRank(_ model: GeminiAuditModel) -> Int {
         switch model {
-        case .hydrogen: return 0
+        case .helium: return 0
         case .neon: return 1
         case .carbon: return 2
         }

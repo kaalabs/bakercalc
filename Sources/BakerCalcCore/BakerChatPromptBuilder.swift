@@ -564,8 +564,8 @@ public enum BakerChatPromptBuilder {
     }
 
     /// Fast zero-token local pre-router for unmistakable standalone conceptual/conversion questions,
-    /// avoiding a Stage 0 Decision 1 network call when the turn is clearly `.simple` without web lookup.
-    /// Returns `nil` for any ambiguous, recipe-modifying, troubleshooting, or commercial-flour query so Decision 1 decides.
+    /// avoiding a Stage 0 Decision 2 network call when the turn is clearly `.simple` without web lookup.
+    /// Returns `nil` for any ambiguous, recipe-modifying, troubleshooting, or commercial-flour query so Decision 2 decides.
     public static func classifyTurnLocally(_ question: String) -> BakerChatRoutingDecision? {
         let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 140, !trimmed.contains("\n"), !trimmed.contains(";") else {
@@ -573,7 +573,7 @@ public enum BakerChatPromptBuilder {
         }
         let lower = trimmed.lowercased()
 
-        // Any commercial flour/mill lookup or technical spec query must go through Decision 1 for web-search routing
+        // Any commercial flour/mill lookup or technical spec query must go through Decision 2 for web-search routing
         let webOrBrandSignals = [
             "mill", "molen", "moulin", "mulino", "mühle", "muhle", "brand", "caputo", "girardeau",
             "zuidmolen", "de hoop", "petra", "king arthur", "w value", "w-value", "alveograph",
@@ -583,7 +583,7 @@ public enum BakerChatPromptBuilder {
             return nil
         }
 
-        // Any recipe-editing, scaling, schedule, or troubleshooting signal must go through Decision 1
+        // Any recipe-editing, scaling, schedule, or troubleshooting signal must go through Decision 2
         let recipeActionSignals = [
             "my recipe", "this recipe", "my formula", "this formula", "my dough", "this dough",
             "adjust", "change", "increase", "decrease", "lower", "raise", "reduce", "rebalance",
@@ -620,8 +620,8 @@ public enum BakerChatPromptBuilder {
     }
 
     /// Fast zero-token local pre-gate for Stage 2a: returns `true` when the assistant's reply clearly contains
-    /// no concrete actionable recipe/metadata/process changes, allowing Stage 2a Decision 1 + Stage 2b to be skipped.
-    /// Deliberately conservative so genuine formula/process proposals always proceed to Decision 1.
+    /// no concrete actionable recipe/metadata/process changes, allowing Stage 2a Decision 2 + Stage 2b to be skipped.
+    /// Deliberately conservative so genuine formula/process proposals always proceed to Decision 2.
     public static func replyClearlyHasNoRecipeProposal(
         question: String,
         reply: String

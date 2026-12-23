@@ -743,9 +743,14 @@ struct PrintableRecipeView: View {
         var pillFontSize: CGFloat { max(4.5, 6.2 * min(1.0, scale + 0.10)) }
         var innerPadding: CGFloat { max(3.0, 7.0 * scale) }
         var rowSpacing: CGFloat { max(1.0, (inlinePhase ? 2.6 : 4.2) * scale) }
-        var horizontalGap: CGFloat { max(3.0, 5.5 * scale) }
+        var horizontalGap: CGFloat { max(2.8, 5.0 * scale) }
         var badgeSize: CGFloat { max(6.8, (inlinePhase ? 11.5 : 13.5) * scale) }
         var badgeFontSize: CGFloat { max(4.2, (inlinePhase ? 6.5 : 7.2) * scale) }
+        var timelineWidth: CGFloat { max(19.0, (inlinePhase ? 29.0 : 32.0) * scale) }
+        var timeFontSize: CGFloat { max(3.4, (inlinePhase ? 6.3 : 6.8) * scale) }
+        var durationFontSize: CGFloat { max(3.0, (inlinePhase ? 5.5 : 5.9) * scale) }
+        var showStepDuration: Bool { scale >= 0.55 }
+        var railWidth: CGFloat { max(0.7, 1.0 * scale) }
         var phaseFontSize: CGFloat { max(3.2, 6.8 * scale) }
         var bodyFontSize: CGFloat { max(3.2, 7.3 * scale) }
         var proseFontSize: CGFloat { max(3.2, 7.8 * scale) }
@@ -756,27 +761,28 @@ struct PrintableRecipeView: View {
     @ViewBuilder
     private func notesSection(_ notes: String, parsedSteps: [BakingProcessStep]?) -> some View {
         if let steps = parsedSteps, !steps.isEmpty {
+            let timeline = BakingProcessTimeline.build(from: steps)
             ViewThatFits(in: .vertical) {
                 // Tier group 1: Stacked AI-Check parity layout (standard -> compact)
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 1.00, inlinePhase: false))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.92, inlinePhase: false))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.84, inlinePhase: false))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.76, inlinePhase: false))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 1.00, inlinePhase: false))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.92, inlinePhase: false))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.84, inlinePhase: false))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.76, inlinePhase: false))
                 // Tier group 2: Inline phase headers (keeps full width, circular badges, teal labels & dividers)
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.95, inlinePhase: true))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.88, inlinePhase: true))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.80, inlinePhase: true))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.73, inlinePhase: true))
-                phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.66, inlinePhase: true))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.95, inlinePhase: true))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.88, inlinePhase: true))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.80, inlinePhase: true))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.73, inlinePhase: true))
+                phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.66, inlinePhase: true))
                 // Tier group 3: Deep auto-scaling for very verbose or many-phase notes
                 ViewThatFits(in: .vertical) {
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.60, inlinePhase: true))
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.54, inlinePhase: true))
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.48, inlinePhase: true))
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.42, inlinePhase: true))
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.36, inlinePhase: true))
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.30, inlinePhase: true))
-                    phasedNotesCard(steps: steps, spec: NotesScaleSpec(scale: 0.25, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.60, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.54, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.48, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.42, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.36, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.30, inlinePhase: true))
+                    phasedNotesCard(timeline: timeline, spec: NotesScaleSpec(scale: 0.25, inlinePhase: true))
                 }
             }
         } else {
@@ -799,8 +805,11 @@ struct PrintableRecipeView: View {
         }
     }
 
-    private func phasedNotesCard(steps: [BakingProcessStep], spec: NotesScaleSpec) -> some View {
-        VStack(alignment: .leading, spacing: spec.headerSpacing) {
+    private func phasedNotesCard(timeline: BakingProcessTimeline, spec: NotesScaleSpec) -> some View {
+        let entries = timeline.entries
+        let showTimeline = timeline.hasTimeline
+
+        return VStack(alignment: .leading, spacing: spec.headerSpacing) {
             HStack(spacing: 4) {
                 Image(systemName: "list.number")
                     .font(.system(size: spec.headerIconSize, weight: .bold))
@@ -813,55 +822,126 @@ struct PrintableRecipeView: View {
 
                 Spacer()
 
-                Text("\(steps.count) PHASES")
-                    .font(.system(size: spec.pillFontSize, weight: .bold).monospacedDigit())
-                    .tracking(0.3)
-                    .foregroundStyle(accentTeal)
+                if let totalLabel = timeline.formattedTotalDuration {
+                    HStack(spacing: max(1.5, 2.5 * spec.scale)) {
+                        Image(systemName: "clock")
+                            .font(.system(size: max(4.0, spec.pillFontSize - 0.4), weight: .semibold))
+                        Text(totalLabel)
+                            .font(.system(size: spec.pillFontSize, weight: .bold).monospacedDigit())
+                    }
+                    .foregroundStyle(accentBrown)
                     .padding(.horizontal, max(3.5, 5 * spec.scale))
                     .padding(.vertical, max(0.8, 1.5 * spec.scale))
-                    .background(accentTeal.opacity(0.11), in: Capsule())
+                    .background(accentAmber.opacity(0.12), in: Capsule())
+                }
             }
 
-            VStack(alignment: .leading, spacing: spec.rowSpacing) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(entries, id: \.stepIndex) { entry in
+                    let index = entry.stepIndex
+                    let step = entry.step
+                    let isFirst = index == 0
+                    let isLast = index == entries.count - 1
+                    let topPad: CGFloat = isFirst ? 0 : spec.rowSpacing
+                    let bottomPad: CGFloat = isLast ? 0 : spec.rowSpacing
+                    let badgeTopOffset: CGFloat = topPad + (spec.inlinePhase ? 0.2 : 0.4)
+                    let badgeCenterY: CGFloat = badgeTopOffset + (spec.badgeSize / 2.0)
+
                     HStack(alignment: .top, spacing: spec.horizontalGap) {
-                        Text("\(index + 1)")
-                            .font(.system(size: spec.badgeFontSize, weight: .bold).monospacedDigit())
-                            .foregroundStyle(accentAmber)
-                            .frame(width: spec.badgeSize, height: spec.badgeSize)
-                            .background(accentAmber.opacity(0.14), in: Circle())
-                            .overlay(Circle().stroke(accentAmber.opacity(0.28), lineWidth: 0.5))
-                            .padding(.top, spec.inlinePhase ? 0 : 0.4)
+                        if showTimeline {
+                            VStack(alignment: .trailing, spacing: max(0.3, 0.7 * spec.scale)) {
+                                Text(entry.formattedStartOffset)
+                                    .font(.system(size: spec.timeFontSize, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(accentBrown)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.78)
+                                if spec.showStepDuration, let dur = entry.formattedDuration {
+                                    Text(dur)
+                                        .font(.system(size: spec.durationFontSize, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(inkSecondary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.78)
+                                }
+                            }
+                            .frame(width: spec.timelineWidth, alignment: .trailing)
+                            .padding(.top, badgeTopOffset + max(0, (spec.badgeSize - spec.timeFontSize) * 0.22))
+                            .padding(.bottom, bottomPad)
+                        }
+
+                        // Step badge with continuous vertical timeline rail connecting phases
+                        Color.clear
+                            .frame(width: spec.badgeSize)
+                            .frame(minHeight: badgeTopOffset + spec.badgeSize + bottomPad, maxHeight: .infinity)
+                            .overlay(alignment: .top) {
+                                ZStack(alignment: .top) {
+                                    if showTimeline && entries.count > 1 {
+                                        if !isFirst {
+                                            Rectangle()
+                                                .fill(accentAmber.opacity(0.34))
+                                                .frame(width: spec.railWidth, height: badgeCenterY)
+                                        }
+                                        if !isLast {
+                                            Rectangle()
+                                                .fill(accentAmber.opacity(0.34))
+                                                .frame(width: spec.railWidth)
+                                                .frame(maxHeight: .infinity)
+                                                .padding(.top, badgeCenterY)
+                                        }
+                                    }
+
+                                    Text("\(index + 1)")
+                                        .font(.system(size: spec.badgeFontSize, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(accentAmber)
+                                        .frame(width: spec.badgeSize, height: spec.badgeSize)
+                                        .background(
+                                            Circle()
+                                                .fill(Color.white)
+                                                .overlay(Circle().fill(accentAmber.opacity(0.14)))
+                                        )
+                                        .overlay(Circle().stroke(accentAmber.opacity(0.30), lineWidth: 0.5))
+                                        .padding(.top, badgeTopOffset)
+                                }
+                                .frame(width: spec.badgeSize, alignment: .top)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                            }
 
                         let phaseTitle = step.phase.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if spec.inlinePhase {
-                            inlinePhaseText(phase: phaseTitle, instruction: step.instruction, spec: spec)
-                                .lineSpacing(spec.lineSpacing)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        } else {
-                            VStack(alignment: .leading, spacing: max(0.4, 0.8 * spec.scale)) {
-                                if !phaseTitle.isEmpty {
-                                    Text(phaseTitle.uppercased())
-                                        .font(.system(size: spec.phaseFontSize, weight: .bold))
-                                        .tracking(0.3)
-                                        .foregroundStyle(accentTeal)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Group {
+                                if spec.inlinePhase {
+                                    inlinePhaseText(phase: phaseTitle, instruction: step.instruction, spec: spec)
+                                        .lineSpacing(spec.lineSpacing)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    VStack(alignment: .leading, spacing: max(0.4, 0.8 * spec.scale)) {
+                                        if !phaseTitle.isEmpty {
+                                            Text(phaseTitle.uppercased())
+                                                .font(.system(size: spec.phaseFontSize, weight: .bold))
+                                                .tracking(0.3)
+                                                .foregroundStyle(accentTeal)
+                                        }
+                                        Text(step.instruction)
+                                            .font(.system(size: spec.bodyFontSize))
+                                            .foregroundStyle(inkPrimary)
+                                            .lineSpacing(spec.lineSpacing)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                Text(step.instruction)
-                                    .font(.system(size: spec.bodyFontSize))
-                                    .foregroundStyle(inkPrimary)
-                                    .lineSpacing(spec.lineSpacing)
-                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
+                            .padding(.top, topPad)
+                            .padding(.bottom, bottomPad)
 
-                    if index < steps.count - 1 {
-                        Rectangle()
-                            .fill(ruleLight.opacity(0.55))
-                            .frame(height: 0.45)
+                            if !isLast {
+                                Rectangle()
+                                    .fill(ruleLight.opacity(0.55))
+                                    .frame(height: 0.45)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(spec.innerPadding)
@@ -974,13 +1054,32 @@ struct PrintableBenchLogView: View {
     private let accentTeal = Color(red: 0.13, green: 0.50, blue: 0.52)
     private let cardSurface = Color(red: 0.986, green: 0.980, blue: 0.970)
 
+    private struct BenchLogStage {
+        let index: Int
+        let title: String
+        let startOffset: String?
+        let duration: String?
+    }
+
+    private var parsedTimeline: BakingProcessTimeline? {
+        guard let parsed = BakingProcessStep.parse(from: bakerNotes), !parsed.isEmpty else {
+            return nil
+        }
+        return BakingProcessTimeline.build(from: parsed)
+    }
+
     /// Timeline phases synchronized 1:1 with the recipe's formal baking phases when present,
     /// or smart dough-aware defaults (omitting Levain Build for straight-yeast doughs).
-    private var timelineStages: [String] {
-        if let parsed = BakingProcessStep.parse(from: bakerNotes), !parsed.isEmpty {
-            return parsed.enumerated().map { index, step in
-                let trimmed = step.phase.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? "Step \(index + 1)" : trimmed
+    private var timelineStages: [BenchLogStage] {
+        if let timeline = parsedTimeline {
+            return timeline.entries.map { entry in
+                let trimmed = entry.step.phase.trimmingCharacters(in: .whitespacesAndNewlines)
+                return BenchLogStage(
+                    index: entry.stepIndex,
+                    title: trimmed.isEmpty ? "Step \(entry.stepIndex + 1)" : trimmed,
+                    startOffset: timeline.hasTimeline ? entry.formattedStartOffset : nil,
+                    duration: timeline.hasTimeline ? entry.formattedDuration : nil
+                )
             }
         }
         var defaults: [String] = []
@@ -996,11 +1095,13 @@ struct PrintableBenchLogView: View {
             "Shape & Cold Retard",
             "Bake"
         ])
-        return defaults
+        return defaults.enumerated().map { idx, title in
+            BenchLogStage(index: idx, title: title, startOffset: nil, duration: nil)
+        }
     }
 
     private var hasSyncedRecipePhases: Bool {
-        BakingProcessStep.parse(from: bakerNotes) != nil
+        parsedTimeline != nil
     }
 
     var body: some View {
@@ -1151,25 +1252,32 @@ struct PrintableBenchLogView: View {
         var rowSpacing: CGFloat { max(2.0, (singleLineRow ? 3.5 : 5.0) * scale) }
         var badgeSize: CGFloat { max(9.5, 13.5 * scale) }
         var badgeFont: CGFloat { max(5.5, 7.2 * scale) }
+        var timelineWidth: CGFloat { max(24.0, (singleLineRow ? 26.0 : 32.0) * scale) }
+        var timeFont: CGFloat { max(5.4, 6.8 * scale) }
+        var durationFont: CGFloat { max(4.8, 5.8 * scale) }
+        var railWidth: CGFloat { max(0.75, 1.0 * scale) }
         var phaseFont: CGFloat { max(5.8, 7.0 * scale) }
         var fieldLabelFont: CGFloat { max(5.5, 6.7 * scale) }
         var notesLineGap: CGFloat { max(5.0, 9.0 * scale) }
     }
 
-    private func timelineCard(stages: [String]) -> some View {
-        ViewThatFits(in: .vertical) {
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 1.00, singleLineRow: false))
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 0.90, singleLineRow: false))
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 0.80, singleLineRow: false))
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 0.72, singleLineRow: false))
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 0.90, singleLineRow: true))
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 0.78, singleLineRow: true))
-            timelineCardContent(stages: stages, spec: TimelineScaleSpec(scale: 0.65, singleLineRow: true))
+    private func timelineCard(stages: [BenchLogStage]) -> some View {
+        let totalDuration = parsedTimeline?.formattedTotalDuration
+        return ViewThatFits(in: .vertical) {
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 1.00, singleLineRow: false))
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 0.90, singleLineRow: false))
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 0.80, singleLineRow: false))
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 0.72, singleLineRow: false))
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 0.90, singleLineRow: true))
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 0.78, singleLineRow: true))
+            timelineCardContent(stages: stages, totalDuration: totalDuration, spec: TimelineScaleSpec(scale: 0.65, singleLineRow: true))
         }
     }
 
-    private func timelineCardContent(stages: [String], spec: TimelineScaleSpec) -> some View {
-        VStack(alignment: .leading, spacing: spec.headerSpacing) {
+    private func timelineCardContent(stages: [BenchLogStage], totalDuration: String?, spec: TimelineScaleSpec) -> some View {
+        let showRelativeTimeline = stages.contains { $0.startOffset != nil }
+
+        return VStack(alignment: .leading, spacing: spec.headerSpacing) {
             HStack(spacing: 4) {
                 Image(systemName: "clock")
                     .font(.system(size: 7, weight: .bold))
@@ -1182,35 +1290,55 @@ struct PrintableBenchLogView: View {
 
                 Spacer()
 
-                Text("\(stages.count) PHASES")
-                    .font(.system(size: 6.2, weight: .bold).monospacedDigit())
-                    .tracking(0.3)
-                    .foregroundStyle(accentTeal)
+                if let totalDuration {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 5.8, weight: .semibold))
+                        Text(totalDuration)
+                            .font(.system(size: 6.2, weight: .bold).monospacedDigit())
+                    }
+                    .foregroundStyle(accentBrown)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(accentTeal.opacity(0.11), in: Capsule())
+                    .background(accentAmber.opacity(0.12), in: Capsule())
+                }
             }
 
-            VStack(alignment: .leading, spacing: spec.rowSpacing) {
-                ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(stages, id: \.index) { stage in
+                    let index = stage.index
+                    let isFirst = index == 0
+                    let isLast = index == stages.count - 1
+                    let topPad: CGFloat = isFirst ? 0 : spec.rowSpacing
+                    let bottomPad: CGFloat = isLast ? 0 : spec.rowSpacing
+
                     if spec.singleLineRow {
                         HStack(alignment: .bottom, spacing: 5) {
+                            if showRelativeTimeline {
+                                Text(stage.startOffset ?? "")
+                                    .font(.system(size: spec.timeFont, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(accentBrown)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.75)
+                                    .frame(width: spec.timelineWidth, alignment: .trailing)
+                            }
+
                             phaseBadge(number: index + 1, spec: spec)
 
-                            Text(stage.uppercased())
+                            Text(stage.title.uppercased())
                                 .font(.system(size: spec.phaseFont, weight: .bold))
                                 .tracking(0.25)
                                 .foregroundStyle(accentTeal)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                                .frame(width: 96, alignment: .leading)
+                                .minimumScaleFactor(0.78)
+                                .frame(width: showRelativeTimeline ? 86 : 96, alignment: .leading)
 
                             Text("Time")
                                 .font(.system(size: spec.fieldLabelFont))
                                 .foregroundStyle(inkSecondary)
                             Rectangle()
                                 .fill(ruleLight)
-                                .frame(width: 38, height: 0.6)
+                                .frame(width: 34, height: 0.6)
                                 .padding(.bottom, 1.5)
 
                             Text("Notes")
@@ -1222,61 +1350,120 @@ struct PrintableBenchLogView: View {
                                 .frame(height: 0.6)
                                 .padding(.bottom, 1.5)
                         }
-                        .padding(.vertical, 1)
+                        .padding(.top, topPad + 1)
+                        .padding(.bottom, bottomPad + 1)
+
+                        if !isLast {
+                            Rectangle()
+                                .fill(ruleLight.opacity(0.55))
+                                .frame(height: 0.45)
+                        }
                     } else {
-                        HStack(alignment: .top, spacing: 6) {
-                            phaseBadge(number: index + 1, spec: spec)
-                                .padding(.top, 0.5)
+                        let badgeTopOffset: CGFloat = topPad + 0.5
+                        let badgeCenterY: CGFloat = badgeTopOffset + (spec.badgeSize / 2.0)
 
-                            VStack(alignment: .leading, spacing: spec.notesLineGap) {
-                                // Line 1: Phase Title + Time + Temp/Rise write-ins
-                                HStack(alignment: .bottom, spacing: 5) {
-                                    Text(stage.uppercased())
-                                        .font(.system(size: spec.phaseFont, weight: .bold))
-                                        .tracking(0.3)
-                                        .foregroundStyle(accentTeal)
+                        HStack(alignment: .top, spacing: 5.5) {
+                            if showRelativeTimeline {
+                                VStack(alignment: .trailing, spacing: max(0.3, 0.8 * spec.scale)) {
+                                    Text(stage.startOffset ?? "")
+                                        .font(.system(size: spec.timeFont, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(accentBrown)
                                         .lineLimit(1)
-                                        .minimumScaleFactor(0.82)
+                                        .minimumScaleFactor(0.78)
+                                    if let dur = stage.duration {
+                                        Text(dur)
+                                            .font(.system(size: spec.durationFont, weight: .medium).monospacedDigit())
+                                            .foregroundStyle(inkSecondary)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.78)
+                                    }
+                                }
+                                .frame(width: spec.timelineWidth, alignment: .trailing)
+                                .padding(.top, badgeTopOffset + max(0, (spec.badgeSize - spec.timeFont) * 0.22))
+                                .padding(.bottom, bottomPad)
+                            }
 
-                                    Spacer(minLength: 4)
+                            Color.clear
+                                .frame(width: spec.badgeSize)
+                                .frame(minHeight: badgeTopOffset + spec.badgeSize + bottomPad, maxHeight: .infinity)
+                                .overlay(alignment: .top) {
+                                    ZStack(alignment: .top) {
+                                        if showRelativeTimeline && stages.count > 1 {
+                                            if !isFirst {
+                                                Rectangle()
+                                                    .fill(accentAmber.opacity(0.34))
+                                                    .frame(width: spec.railWidth, height: badgeCenterY)
+                                            }
+                                            if !isLast {
+                                                Rectangle()
+                                                    .fill(accentAmber.opacity(0.34))
+                                                    .frame(width: spec.railWidth)
+                                                    .frame(maxHeight: .infinity)
+                                                    .padding(.top, badgeCenterY)
+                                            }
+                                        }
 
-                                    Text("Time:")
-                                        .font(.system(size: spec.fieldLabelFont))
-                                        .foregroundStyle(inkSecondary)
-                                    Rectangle()
-                                        .fill(ruleLight)
-                                        .frame(width: 40, height: 0.6)
-                                        .padding(.bottom, 1)
-
-                                    Text("Temp/Rise:")
-                                        .font(.system(size: spec.fieldLabelFont))
-                                        .foregroundStyle(inkSecondary)
-                                    Rectangle()
-                                        .fill(ruleLight)
-                                        .frame(width: 44, height: 0.6)
-                                        .padding(.bottom, 1)
+                                        phaseBadge(number: index + 1, spec: spec)
+                                            .padding(.top, badgeTopOffset)
+                                    }
+                                    .frame(width: spec.badgeSize, alignment: .top)
+                                    .frame(maxHeight: .infinity, alignment: .top)
                                 }
 
-                                // Line 2: Full-width pen write-in line for phase observations
-                                HStack(alignment: .bottom, spacing: 4) {
-                                    Text("Notes:")
-                                        .font(.system(size: spec.fieldLabelFont))
-                                        .foregroundStyle(inkSecondary)
+                            VStack(alignment: .leading, spacing: 0) {
+                                VStack(alignment: .leading, spacing: spec.notesLineGap) {
+                                    // Line 1: Phase Title + Time + Temp/Rise write-ins
+                                    HStack(alignment: .bottom, spacing: 4.5) {
+                                        Text(stage.title.uppercased())
+                                            .font(.system(size: spec.phaseFont, weight: .bold))
+                                            .tracking(0.3)
+                                            .foregroundStyle(accentTeal)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.78)
+
+                                        Spacer(minLength: 3)
+
+                                        Text("Time:")
+                                            .font(.system(size: spec.fieldLabelFont))
+                                            .foregroundStyle(inkSecondary)
+                                        Rectangle()
+                                            .fill(ruleLight)
+                                            .frame(width: showRelativeTimeline ? 34 : 40, height: 0.6)
+                                            .padding(.bottom, 1)
+
+                                        Text("Temp/Rise:")
+                                            .font(.system(size: spec.fieldLabelFont))
+                                            .foregroundStyle(inkSecondary)
+                                        Rectangle()
+                                            .fill(ruleLight)
+                                            .frame(width: showRelativeTimeline ? 38 : 44, height: 0.6)
+                                            .padding(.bottom, 1)
+                                    }
+
+                                    // Line 2: Full-width pen write-in line for phase observations
+                                    HStack(alignment: .bottom, spacing: 4) {
+                                        Text("Notes:")
+                                            .font(.system(size: spec.fieldLabelFont))
+                                            .foregroundStyle(inkSecondary)
+                                        Rectangle()
+                                            .fill(ruleLight.opacity(0.85))
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 0.6)
+                                            .padding(.bottom, 1)
+                                    }
+                                }
+                                .padding(.top, topPad)
+                                .padding(.bottom, bottomPad)
+
+                                if !isLast {
                                     Rectangle()
-                                        .fill(ruleLight.opacity(0.85))
-                                        .frame(maxWidth: .infinity)
-                                        .frame(height: 0.6)
-                                        .padding(.bottom, 1)
+                                        .fill(ruleLight.opacity(0.55))
+                                        .frame(height: 0.45)
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    }
-
-                    if index < stages.count - 1 {
-                        Rectangle()
-                            .fill(ruleLight.opacity(0.55))
-                            .frame(height: 0.45)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -1296,8 +1483,12 @@ struct PrintableBenchLogView: View {
             .font(.system(size: spec.badgeFont, weight: .bold).monospacedDigit())
             .foregroundStyle(accentAmber)
             .frame(width: spec.badgeSize, height: spec.badgeSize)
-            .background(accentAmber.opacity(0.14), in: Circle())
-            .overlay(Circle().stroke(accentAmber.opacity(0.28), lineWidth: 0.5))
+            .background(
+                Circle()
+                    .fill(Color.white)
+                    .overlay(Circle().fill(accentAmber.opacity(0.14)))
+            )
+            .overlay(Circle().stroke(accentAmber.opacity(0.30), lineWidth: 0.5))
     }
 
     // MARK: - Bake Evaluation & Next-Bake Adjustments Card

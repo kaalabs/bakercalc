@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import BakerCalcCore
 
@@ -76,38 +77,35 @@ struct BakerConsultantChatView: View {
             composerArea
         }
         .onAppear {
-            scheduleComposerFocus()
-        }
-        .onChange(of: auditVM.isInspectorPresented) { _, isPresented in
-            if isPresented {
-                scheduleComposerFocus()
-            }
+            requestComposerFocus()
         }
         .onChange(of: auditVM.activeTab) { _, tab in
             if tab == .chat {
-                scheduleComposerFocus()
+                requestComposerFocus()
             }
         }
     }
 
+    private var shouldAutoFocusComposer: Bool {
+        auditVM.activeTab == .chat
+            && !auditVM.isSettingsSheetPresented
+            && !auditVM.isMemorySheetPresented
+            && !recipeVM.isSaveRecipeSheetPresented
+            && !recipeVM.isManageRecipesSheetPresented
+            && !recipeVM.isFlourDatabaseSheetPresented
+    }
+
     @MainActor
-    private func scheduleComposerFocus() {
-        Task { @MainActor in
-            for delayMs in [60, 200] {
-                try? await Task.sleep(for: .milliseconds(delayMs))
-                guard auditVM.isInspectorPresented,
-                      auditVM.activeTab == .chat,
-                      !auditVM.isSendingChat,
-                      !auditVM.isSettingsSheetPresented,
-                      !auditVM.isMemorySheetPresented else {
-                    return
-                }
-                if isComposerFocused {
-                    return
-                }
-                isComposerFocused = true
-            }
-        }
+    private func requestComposerFocus() {
+        guard shouldAutoFocusComposer else { return }
+        auditVM.composerFocusTrigger += 1
+    }
+
+    @MainActor
+    private func submitComposerMessage() {
+        auditVM.sendChatMessage(for: recipeVM)
+        isComposerFocused = true
+        requestComposerFocus()
     }
 
     // MARK: - Live Recipe Context Strip
@@ -657,6 +655,24 @@ struct BakerConsultantChatView: View {
                 .font(.system(size: 15))
                 .lineLimit(1...5)
                 .focused($isComposerFocused)
+                .background(
+                    ComposerFocusAnchor(
+                        focusTrigger: auditVM.composerFocusTrigger,
+                        canFocus: shouldAutoFocusComposer,
+                        onSyncFocusState: {
+                            if !isComposerFocused {
+                                isComposerFocused = true
+                            }
+                        },
+                        onResetFocusState: {
+                            isComposerFocused = false
+                            Task { @MainActor in
+                                guard shouldAutoFocusComposer else { return }
+                                isComposerFocused = true
+                            }
+                        }
+                    )
+                )
                 .padding(.horizontal, 13)
                 .padding(.vertical, 10)
                 .frame(minHeight: 42)
@@ -669,13 +685,14 @@ struct BakerConsultantChatView: View {
                         )
                 )
                 .onSubmit {
-                    auditVM.sendChatMessage(for: recipeVM)
+                    submitComposerMessage()
                 }
-                .disabled(auditVM.isSendingChat)
 
                 if auditVM.isSendingChat {
                     Button {
                         auditVM.cancelChatMessage()
+                        isComposerFocused = true
+                        requestComposerFocus()
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "stop.fill")
@@ -692,7 +709,7 @@ struct BakerConsultantChatView: View {
                     .help("Stop generating response")
                 } else {
                     Button {
-                        auditVM.sendChatMessage(for: recipeVM)
+                        submitComposerMessage()
                     } label: {
                         HStack(spacing: 6) {
                             Text("Send")
@@ -718,6 +735,319 @@ struct BakerConsultantChatView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .background(Color(nsColor: .controlBackgroundColor))
+    }
+}
+
+// MARK: - Deterministic AppKit Composer Focus Bridge
+
+/// Bridges SwiftUI's `@FocusState` with AppKit's `NSWindow.firstResponder` so the chat
+/// composer reliably receives keyboard focus and a blinking cursor on app launch and
+/// when switching to Baker Chat, without requiring an initial click inside the window.
+private struct ComposerFocusAnchor: NSViewRepresentable {
+    let focusTrigger: Int
+    let canFocus: Bool
+    let onSyncFocusState: () -> Void
+    let onResetFocusState: () -> Void
+
+    final class AnchorNSView: NSView {
+        var onWindowChanged: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChanged?(window)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var anchorView: AnchorNSView?
+        private weak var observedWindow: NSWindow?
+        private nonisolated(unsafe) var observers: [NSObjectProtocol] = []
+        private var pendingTriggerID: Int = 0
+        private var lastFulfilledTriggerID: Int = 0
+        private var canFocus: Bool = false
+        private var hasActivatedInitialWindow: Bool = false
+        private var retryTask: Task<Void, Never>?
+        private var settleCheckTask: Task<Void, Never>?
+        private var onSyncFocusState: () -> Void
+        private var onResetFocusState: () -> Void
+
+        init(
+            onSyncFocusState: @escaping () -> Void,
+            onResetFocusState: @escaping () -> Void
+        ) {
+            self.onSyncFocusState = onSyncFocusState
+            self.onResetFocusState = onResetFocusState
+        }
+
+        deinit {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        func update(
+            focusTrigger: Int,
+            canFocus: Bool,
+            onSyncFocusState: @escaping () -> Void,
+            onResetFocusState: @escaping () -> Void
+        ) {
+            self.canFocus = canFocus
+            self.onSyncFocusState = onSyncFocusState
+            self.onResetFocusState = onResetFocusState
+
+            if !canFocus {
+                retryTask?.cancel()
+                settleCheckTask?.cancel()
+            }
+
+            if focusTrigger != pendingTriggerID {
+                pendingTriggerID = focusTrigger
+                requestFocusIfNeeded()
+            }
+        }
+
+        func handleWindowChanged(_ window: NSWindow?) {
+            if observedWindow !== window {
+                removeObservers()
+                observedWindow = window
+                if let window {
+                    let keyObserver = NotificationCenter.default.addObserver(
+                        forName: NSWindow.didBecomeKeyNotification,
+                        object: window,
+                        queue: .main
+                    ) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            self?.requestFocusIfNeeded()
+                        }
+                    }
+                    let activeObserver = NotificationCenter.default.addObserver(
+                        forName: NSApplication.didBecomeActiveNotification,
+                        object: NSApp,
+                        queue: .main
+                    ) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            self?.requestFocusIfNeeded()
+                        }
+                    }
+                    observers = [keyObserver, activeObserver]
+                }
+            }
+
+            if window != nil {
+                requestFocusIfNeeded()
+            }
+        }
+
+        private func removeObservers() {
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers.removeAll()
+        }
+
+        private func requestFocusIfNeeded() {
+            guard canFocus,
+                  pendingTriggerID > lastFulfilledTriggerID,
+                  anchorView?.window != nil else {
+                return
+            }
+
+            let triggerToFulfill = pendingTriggerID
+            retryTask?.cancel()
+            retryTask = Task { @MainActor [weak self] in
+                let delaysMs = [0, 40, 120, 260, 480]
+                for (index, delayMs) in delaysMs.enumerated() {
+                    if delayMs > 0 {
+                        try? await Task.sleep(for: .milliseconds(delayMs))
+                    }
+                    guard !Task.isCancelled, let self else { return }
+                    guard self.canFocus,
+                          self.pendingTriggerID == triggerToFulfill,
+                          self.lastFulfilledTriggerID < triggerToFulfill,
+                          let anchorView = self.anchorView,
+                          let window = anchorView.window,
+                          !anchorView.isHiddenOrHasHiddenAncestor else {
+                        return
+                    }
+
+                    if !self.hasActivatedInitialWindow && window.canBecomeKey {
+                        self.hasActivatedInitialWindow = true
+                        if !NSApp.isActive || !window.isKeyWindow {
+                            NSApp.activate(ignoringOtherApps: true)
+                            window.makeKeyAndOrderFront(nil)
+                        }
+                    }
+
+                    guard NSApp.isActive, window.isKeyWindow else {
+                        continue
+                    }
+
+                    if let target = Self.findComposerTextControl(in: window, matching: anchorView) {
+                        if !Self.isTargetCurrentlyFirstResponder(target, in: window) {
+                            _ = window.makeFirstResponder(target)
+                        }
+                        if let activeTextView = window.firstResponder as? NSTextView {
+                            activeTextView.updateInsertionPointStateAndRestartTimer(true)
+                        }
+
+                        if Self.isTargetCurrentlyFirstResponder(target, in: window) {
+                            self.lastFulfilledTriggerID = triggerToFulfill
+                            self.onSyncFocusState()
+                            self.schedulePostSettleVerification(
+                                triggerID: triggerToFulfill,
+                                target: target
+                            )
+                            return
+                        }
+                    }
+
+                    if index == delaysMs.count - 1 {
+                        self.lastFulfilledTriggerID = triggerToFulfill
+                        self.onResetFocusState()
+                    }
+                }
+            }
+        }
+
+        private func schedulePostSettleVerification(triggerID: Int, target: NSView) {
+            settleCheckTask?.cancel()
+            settleCheckTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled,
+                      let self,
+                      self.canFocus,
+                      self.pendingTriggerID == triggerID,
+                      let anchorView = self.anchorView,
+                      let window = anchorView.window,
+                      NSApp.isActive,
+                      window.isKeyWindow else {
+                    return
+                }
+
+                // Only restore focus if AppKit/SwiftUI dropped firstResponder back to the window
+                // or a non-text container during initial layout; never steal from another text field.
+                let responder = window.firstResponder
+                let isAnotherTextInputFocused =
+                    (responder is NSTextView)
+                    || (responder is NSTextField)
+                    || (responder is NSTextInputClient)
+
+                if !isAnotherTextInputFocused {
+                    let resolvedTarget = target.window === window
+                        ? target
+                        : Self.findComposerTextControl(in: window, matching: anchorView)
+                    if let resolvedTarget {
+                        _ = window.makeFirstResponder(resolvedTarget)
+                        if let activeTextView = window.firstResponder as? NSTextView {
+                            activeTextView.updateInsertionPointStateAndRestartTimer(true)
+                        }
+                        self.onSyncFocusState()
+                    }
+                } else if Self.isTargetCurrentlyFirstResponder(target, in: window),
+                          let activeTextView = responder as? NSTextView {
+                    activeTextView.updateInsertionPointStateAndRestartTimer(true)
+                }
+            }
+        }
+
+        private static func isTargetCurrentlyFirstResponder(_ target: NSView, in window: NSWindow) -> Bool {
+            guard let responder = window.firstResponder else { return false }
+            if responder === target {
+                return true
+            }
+            if let textField = target as? NSTextField,
+               let fieldEditor = responder as? NSTextView,
+               (fieldEditor.delegate as AnyObject?) === textField {
+                return true
+            }
+            if let responderView = responder as? NSView, responderView.isDescendant(of: target) {
+                return true
+            }
+            return false
+        }
+
+        private static func findComposerTextControl(in window: NSWindow, matching anchorView: NSView) -> NSView? {
+            guard let contentView = window.contentView else { return nil }
+            let anchorRect = anchorView.convert(anchorView.bounds, to: nil)
+            guard anchorRect.width > 1, anchorRect.height > 1 else { return nil }
+            let searchRect = anchorRect.insetBy(dx: -4, dy: -4)
+
+            var bestCandidate: (view: NSView, priority: Int, overlapArea: CGFloat)?
+
+            func visit(_ view: NSView) {
+                if view === anchorView || view.isHidden {
+                    return
+                }
+
+                let priority: Int?
+                if let textView = view as? NSTextView, textView.isEditable, textView.isSelectable {
+                    priority = 0
+                } else if let textField = view as? NSTextField, textField.isEditable, textField.isSelectable {
+                    priority = 1
+                } else if (view is NSTextInputClient) && view.acceptsFirstResponder {
+                    priority = 2
+                } else {
+                    priority = nil
+                }
+
+                if let priority {
+                    let rect = view.convert(view.bounds, to: nil)
+                    if rect.width > 1, rect.height > 1 {
+                        let overlap = rect.intersection(searchRect)
+                        if !overlap.isNull, overlap.width > 1, overlap.height > 1 {
+                            let area = overlap.width * overlap.height
+                            if let current = bestCandidate {
+                                if priority < current.priority
+                                    || (priority == current.priority && area > current.overlapArea) {
+                                    bestCandidate = (view, priority, area)
+                                }
+                            } else {
+                                bestCandidate = (view, priority, area)
+                            }
+                        }
+                    }
+                }
+
+                for subview in view.subviews {
+                    visit(subview)
+                }
+            }
+
+            visit(contentView)
+            return bestCandidate?.view
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            onSyncFocusState: onSyncFocusState,
+            onResetFocusState: onResetFocusState
+        )
+    }
+
+    func makeNSView(context: Context) -> AnchorNSView {
+        let view = AnchorNSView(frame: .zero)
+        context.coordinator.anchorView = view
+        let coordinator = context.coordinator
+        view.onWindowChanged = { window in
+            coordinator.handleWindowChanged(window)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: AnchorNSView, context: Context) {
+        context.coordinator.anchorView = nsView
+        context.coordinator.update(
+            focusTrigger: focusTrigger,
+            canFocus: canFocus,
+            onSyncFocusState: onSyncFocusState,
+            onResetFocusState: onResetFocusState
+        )
     }
 }
 

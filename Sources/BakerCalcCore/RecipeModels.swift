@@ -110,8 +110,8 @@ public enum WeightRoundingMode: String, CaseIterable, Identifiable, Sendable {
 
 /// How two ISO A5 portrait templates are imposed onto a single ISO A4 landscape print sheet.
 public enum PrintSheetLayout: String, CaseIterable, Identifiable, Sendable {
-    case twoUpCopies = "2× A5 Copies"
     case recipeAndBenchLog = "A5 Recipe + Bench Log"
+    case twoUpCopies = "2× A5 Copies"
     case singleLeftHalf = "1× A5 (Left Half)"
 
     public var id: String { rawValue }
