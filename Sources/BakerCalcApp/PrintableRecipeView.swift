@@ -12,6 +12,7 @@ struct PrintableA4SheetView: View {
     let bakerNotes: String
     let bakingContext: BakingContext
     let loafCount: Int?
+    let geometrySpec: BatchGeometrySpec?
     let roundingMode: WeightRoundingMode
     let solved: SolvedRecipe
     let layout: PrintSheetLayout
@@ -26,6 +27,7 @@ struct PrintableA4SheetView: View {
                     bakerNotes: bakerNotes,
                     bakingContext: bakingContext,
                     loafCount: loafCount,
+                    geometrySpec: geometrySpec,
                     roundingMode: roundingMode,
                     solved: solved,
                     date: date
@@ -42,6 +44,7 @@ struct PrintableA4SheetView: View {
                             bakerNotes: bakerNotes,
                             bakingContext: bakingContext,
                             loafCount: loafCount,
+                            geometrySpec: geometrySpec,
                             roundingMode: roundingMode,
                             solved: solved,
                             date: date
@@ -52,6 +55,7 @@ struct PrintableA4SheetView: View {
                             bakerNotes: bakerNotes,
                             bakingContext: bakingContext,
                             loafCount: loafCount,
+                            geometrySpec: geometrySpec,
                             roundingMode: roundingMode,
                             solved: solved,
                             date: date
@@ -112,9 +116,14 @@ struct PrintableRecipeView: View {
     let bakerNotes: String
     let bakingContext: BakingContext
     let loafCount: Int?
+    let geometrySpec: BatchGeometrySpec?
     let roundingMode: WeightRoundingMode
     let solved: SolvedRecipe
     let date: Date
+
+    private var styleTemplate: BreadStyleTemplate {
+        BreadStyleRegistry.template(for: solved.breadStyle)
+    }
 
     private static let dateFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -183,7 +192,7 @@ struct PrintableRecipeView: View {
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text("BAKER'S FORMULA")
+                Text(styleTemplate.printFormulaHeader)
                     .font(.system(size: 7.5, weight: .bold))
                     .tracking(1.2)
                     .foregroundStyle(accentBrown)
@@ -201,7 +210,7 @@ struct PrintableRecipeView: View {
             }
 
             HStack(alignment: .lastTextBaseline, spacing: 8) {
-                Text(recipeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled Bread Formula" : recipeName)
+                Text(recipeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Untitled \(styleTemplate.displayName)" : recipeName)
                     .font(.system(size: 16.5, weight: .bold))
                     .foregroundStyle(inkPrimary)
                     .lineLimit(1)
@@ -212,7 +221,13 @@ struct PrintableRecipeView: View {
                         Text(roundingMode.formatGrams(total))
                             .font(.system(size: 13.5, weight: .bold).monospacedDigit())
                             .foregroundStyle(accentBrown)
-                        if let count = loafCount, count > 1 {
+                        if let geom = geometrySpec,
+                           let geomSummary = BatchGeometryCalculator.summaryLabel(for: geom, unitSingular: styleTemplate.unitLabelSingular, unitPlural: styleTemplate.unitLabelPlural, roundingMode: roundingMode) {
+                            Text(geomSummary)
+                                .font(.system(size: 7.6).monospacedDigit())
+                                .foregroundStyle(inkSecondary)
+                                .lineLimit(1)
+                        } else if let count = loafCount, count > 1 {
                             Text("\(count) × \(roundingMode.formatGrams(total / Double(count)))")
                                 .font(.system(size: 8).monospacedDigit())
                                 .foregroundStyle(inkSecondary)
@@ -236,25 +251,29 @@ struct PrintableRecipeView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 metricCell(
-                    label: "HYDRATION",
-                    value: solved.trueHydrationPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                    label: solved.hasLiquidBearingEnrichments ? "EFF. HYDR." : "HYDRATION",
+                    value: (solved.hasLiquidBearingEnrichments ? solved.effectiveLiquidHydrationPercent : solved.trueHydrationPercent?.value)
+                        .map { WeightRoundingMode.formatPercent($0) } ?? "—"
                 )
                 verticalRule
                 metricCell(
-                    label: "MIX HYDR.",
-                    value: solved.mixHydrationPercent.map { WeightRoundingMode.formatPercent($0) } ?? "—"
+                    label: solved.hasLevain || solved.hasScaldOrSoaker ? "MIX HYDR." : "WATER %",
+                    value: (solved.hasLevain || solved.hasScaldOrSoaker ? solved.mixHydrationPercent : solved.trueHydrationPercent?.value)
+                        .map { WeightRoundingMode.formatPercent($0) } ?? "—"
                 )
                 verticalRule
                 metricCell(
-                    label: "PFF",
-                    value: solved.prefermentedFlourPercent.map { WeightRoundingMode.formatPercent($0) } ?? "0%"
+                    label: solved.hasLevain ? "PFF" : "ENRICH %",
+                    value: solved.hasLevain
+                        ? (solved.prefermentedFlourPercent.map { WeightRoundingMode.formatPercent($0) } ?? "0%")
+                        : (solved.hasEnrichments ? WeightRoundingMode.formatPercent(solved.totalEnrichmentPercent) : "0%")
                 )
                 verticalRule
                 metricCell(
-                    label: "LEVAIN",
+                    label: solved.hasLevain ? solved.prefermentType.shortName.uppercased() : "STYLE",
                     value: solved.hasLevain
                         ? "\(WeightRoundingMode.formatPercent(solved.levainPercent?.value ?? 0)) @ \(WeightRoundingMode.formatPercent(solved.levainHydration))"
-                        : "None"
+                        : styleTemplate.shortName
                 )
                 verticalRule
                 metricCell(
@@ -315,14 +334,22 @@ struct PrintableRecipeView: View {
                 .fill(ruleLight.opacity(0.65))
                 .frame(width: 0.6)
 
-            // Right Column (150 pt): Overall Master Formula + Levain Build (or Yeast Equivalents for straight doughs)
-            VStack(alignment: .leading, spacing: 8) {
+            // Right Column (150 pt): Overall Master Formula + Preferment/Scald/Finishing Build
+            VStack(alignment: .leading, spacing: 7) {
                 overallMasterCompactBox
 
                 if let lb = solved.levainBreakdown {
                     levainCompactBox(lb)
                 } else if let yeastGrams {
                     yeastEquivalentsCompactBox(grams: yeastGrams, currentType: solved.yeastType)
+                }
+
+                if let scald = solved.scaldBreakdown {
+                    scaldCompactBox(scald)
+                }
+
+                if solved.hasFinishingItems {
+                    finishingCompactBox(solved.finishingItems)
                 }
             }
             .frame(width: 150, alignment: .topLeading)
@@ -391,10 +418,55 @@ struct PrintableRecipeView: View {
 
                 if let lb = solved.levainBreakdown {
                     mixRow(
-                        name: "Ripe Levain (\(WeightRoundingMode.formatPercent(lb.hydrationPercent)))",
+                        name: "Ripe \(solved.prefermentType.shortName) (\(WeightRoundingMode.formatPercent(lb.hydrationPercent)))",
                         note: "\(roundingMode.formatGrams(lb.flourGrams)) flour + \(roundingMode.formatGrams(lb.waterGrams)) water",
                         grams: roundingMode.formatGrams(lb.totalGrams),
                         pct: WeightRoundingMode.formatPercent(lb.levainPercent)
+                    )
+                }
+
+                if let scald = solved.scaldBreakdown, scald.isSubtractedFromNetMix {
+                    mixRow(
+                        name: "Cooled \(scald.label)",
+                        note: "\(roundingMode.formatGrams(scald.dryGrams)) flour + \(roundingMode.formatGrams(scald.liquidGrams)) water",
+                        grams: roundingMode.formatGrams(scald.totalGrams),
+                        pct: WeightRoundingMode.formatPercent(scald.dryPercentOfTotalFlour)
+                    )
+                }
+
+                if let d = solved.dairyGrams?.value, d > 0.0001 {
+                    mixRow(
+                        name: solved.dairyKind.displayName,
+                        note: nil,
+                        grams: roundingMode.formatGrams(d),
+                        pct: solved.dairyPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                    )
+                }
+
+                if let e = solved.eggGrams?.value, e > 0.0001 {
+                    mixRow(
+                        name: solved.eggKind.displayName,
+                        note: String(format: "≈ %.1f %@", e / solved.eggKind.approxGramsPerUnit, solved.eggKind == .wholeEgg ? "eggs" : "yolks"),
+                        grams: roundingMode.formatGrams(e),
+                        pct: solved.eggPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                    )
+                }
+
+                if let f = solved.fatGrams?.value, f > 0.0001 {
+                    mixRow(
+                        name: solved.fatKind.displayName,
+                        note: nil,
+                        grams: roundingMode.formatGrams(f),
+                        pct: solved.fatPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                    )
+                }
+
+                if let sw = solved.sweetenerGrams?.value, sw > 0.0001 {
+                    mixRow(
+                        name: solved.sweetenerKind.displayName,
+                        note: nil,
+                        grams: roundingMode.formatGrams(sw, isMicroIngredient: solved.sweetenerKind.isMicroIngredient),
+                        pct: solved.sweetenerPercent.map { WeightRoundingMode.formatPercent($0.value, isMicroIngredient: solved.sweetenerKind.isMicroIngredient) } ?? "—"
                     )
                 }
 
@@ -413,6 +485,24 @@ struct PrintableRecipeView: View {
                         note: nil,
                         grams: roundingMode.formatGrams(s, isMicroIngredient: true),
                         pct: solved.saltPercent.map { WeightRoundingMode.formatPercent($0.value, isMicroIngredient: true) } ?? "—"
+                    )
+                }
+
+                if let soaker = solved.scaldBreakdown, !soaker.isSubtractedFromNetMix {
+                    mixRow(
+                        name: "\(soaker.label) (Soaked)",
+                        note: "\(roundingMode.formatGrams(soaker.dryGrams)) dry + \(roundingMode.formatGrams(soaker.liquidGrams)) water",
+                        grams: roundingMode.formatGrams(soaker.totalGrams),
+                        pct: WeightRoundingMode.formatPercent(soaker.dryPercentOfTotalFlour)
+                    )
+                }
+
+                ForEach(solved.solvedInclusions) { incl in
+                    mixRow(
+                        name: "Mix-in: \(incl.name)",
+                        note: nil,
+                        grams: roundingMode.formatGrams(incl.grams),
+                        pct: WeightRoundingMode.formatPercent(incl.percent)
                     )
                 }
 
@@ -538,6 +628,34 @@ struct PrintableRecipeView: View {
                 solved.totalWater.map { roundingMode.formatGrams($0.value) } ?? "—",
                 solved.trueHydrationPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
             )
+            if solved.hasDairy, let d = solved.dairyGrams?.value {
+                compactRow(
+                    solved.dairyKind.shortName,
+                    roundingMode.formatGrams(d),
+                    solved.dairyPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                )
+            }
+            if solved.hasEggs, let e = solved.eggGrams?.value {
+                compactRow(
+                    solved.eggKind.shortName,
+                    roundingMode.formatGrams(e),
+                    solved.eggPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                )
+            }
+            if solved.hasFat, let f = solved.fatGrams?.value {
+                compactRow(
+                    solved.fatKind.shortName,
+                    roundingMode.formatGrams(f),
+                    solved.fatPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+                )
+            }
+            if solved.hasSweetener, let sw = solved.sweetenerGrams?.value {
+                compactRow(
+                    solved.sweetenerKind.shortName,
+                    roundingMode.formatGrams(sw, isMicroIngredient: solved.sweetenerKind.isMicroIngredient),
+                    solved.sweetenerPercent.map { WeightRoundingMode.formatPercent($0.value, isMicroIngredient: solved.sweetenerKind.isMicroIngredient) } ?? "—"
+                )
+            }
             if solved.hasYeast, let y = solved.yeastGrams?.value {
                 compactRow(
                     "Yeast (\(solved.yeastType.shortName))",
@@ -575,7 +693,7 @@ struct PrintableRecipeView: View {
     private func levainCompactBox(_ lb: LevainBreakdown) -> some View {
         VStack(alignment: .leading, spacing: 2.5) {
             HStack(spacing: 3) {
-                Text("LEVAIN BUILD")
+                Text("\(solved.prefermentType.shortName.uppercased()) BUILD")
                     .font(.system(size: 7.4, weight: .bold))
                     .tracking(0.35)
                     .foregroundStyle(accentBrown)
@@ -591,12 +709,12 @@ struct PrintableRecipeView: View {
             horizontalRule(color: ruleLight, height: 0.75)
 
             compactRow(
-                "Levain Flour",
+                "\(solved.prefermentType.shortName) Flour",
                 roundingMode.formatGrams(lb.flourGrams),
                 WeightRoundingMode.formatPercent(lb.prefermentedFlourPercent)
             )
             compactRow(
-                "Levain Water",
+                "\(solved.prefermentType.shortName) Water",
                 roundingMode.formatGrams(lb.waterGrams),
                 solved.totalFlour.map { WeightRoundingMode.formatPercent((lb.waterGrams / $0.value) * 100) } ?? "—"
             )
@@ -604,11 +722,43 @@ struct PrintableRecipeView: View {
             horizontalRule(color: ruleLight, height: 0.75)
 
             compactRow(
-                "Total Levain",
+                "Total \(solved.prefermentType.shortName)",
                 roundingMode.formatGrams(lb.totalGrams),
                 WeightRoundingMode.formatPercent(lb.levainPercent),
                 bold: true
             )
+        }
+    }
+
+    private func scaldCompactBox(_ scald: ScaldOrSoakerBreakdown) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(scald.label.uppercased())
+                .font(.system(size: 7.2, weight: .bold))
+                .tracking(0.35)
+                .foregroundStyle(accentTeal)
+                .lineLimit(1)
+            horizontalRule(color: ruleLight, height: 0.65)
+            compactRow("Dry", roundingMode.formatGrams(scald.dryGrams), WeightRoundingMode.formatPercent(scald.dryPercentOfTotalFlour))
+            compactRow("Liquid", roundingMode.formatGrams(scald.liquidGrams), WeightRoundingMode.formatPercent(scald.liquidPercentOfTotalFlour))
+        }
+    }
+
+    private func finishingCompactBox(_ items: [FinishingSpecItem]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("FINISHING / BATH")
+                .font(.system(size: 7.0, weight: .bold))
+                .tracking(0.35)
+                .foregroundStyle(accentBrown)
+                .lineLimit(1)
+            horizontalRule(color: ruleLight, height: 0.65)
+            ForEach(items.prefix(2)) { item in
+                if !item.name.isEmpty || !item.amountDescription.isEmpty {
+                    Text("\(item.name): \(item.amountDescription)")
+                        .font(.system(size: 6.5))
+                        .foregroundStyle(inkPrimary)
+                        .lineLimit(2)
+                }
+            }
         }
     }
 
@@ -1035,9 +1185,14 @@ struct PrintableBenchLogView: View {
     let bakerNotes: String
     let bakingContext: BakingContext
     let loafCount: Int?
+    let geometrySpec: BatchGeometrySpec?
     let roundingMode: WeightRoundingMode
     let solved: SolvedRecipe
     let date: Date
+
+    private var styleTemplate: BreadStyleTemplate {
+        BreadStyleRegistry.template(for: solved.breadStyle)
+    }
 
     private static let dateFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -1080,6 +1235,11 @@ struct PrintableBenchLogView: View {
                     startOffset: timeline.hasTimeline ? entry.formattedStartOffset : nil,
                     duration: timeline.hasTimeline ? entry.formattedDuration : nil
                 )
+            }
+        }
+        if solved.breadStyle != .sourdoughBread {
+            return styleTemplate.defaultPhases.enumerated().map { idx, title in
+                BenchLogStage(index: idx, title: title, startOffset: nil, duration: nil)
             }
         }
         var defaults: [String] = []
@@ -1211,6 +1371,9 @@ struct PrintableBenchLogView: View {
                 temperatureField(label: "WATER", target: waterTarget)
                 temperatureField(label: "DOUGH (FDT)", target: "")
                 temperatureField(label: "RETARD", target: retardTarget)
+                if let styleMetric = styleTemplate.styleMetricLabel {
+                    temperatureField(label: styleMetric, target: "")
+                }
             }
         }
     }
@@ -1519,17 +1682,20 @@ struct PrintableBenchLogView: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                // Quick pen-friendly rating checkboxes
+                // Quick pen-friendly style-matched rating checkboxes
                 HStack(spacing: 8) {
-                    evaluationCheckGroup(title: "CRUMB", options: ["Tight", "Even", "Open"])
-                    Rectangle()
-                        .fill(ruleLight.opacity(0.6))
-                        .frame(width: 0.5, height: 18)
-                    evaluationCheckGroup(title: "CRUST", options: ["Soft", "Crisp", "Blistered"])
-                    Rectangle()
-                        .fill(ruleLight.opacity(0.6))
-                        .frame(width: 0.5, height: 18)
-                    evaluationCheckGroup(title: "ACIDITY", options: ["Mild", "Balanced", "Tangy"])
+                    let dims = Array(styleTemplate.evaluationDimensions.prefix(3))
+                    ForEach(Array(dims.enumerated()), id: \.element.id) { idx, dim in
+                        if idx > 0 {
+                            Rectangle()
+                                .fill(ruleLight.opacity(0.6))
+                                .frame(width: 0.5, height: 18)
+                        }
+                        evaluationCheckGroup(
+                            title: dim.title.components(separatedBy: " ").first ?? dim.title,
+                            options: dim.printOptions
+                        )
+                    }
                 }
 
                 Rectangle()

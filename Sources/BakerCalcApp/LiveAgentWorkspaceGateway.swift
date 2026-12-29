@@ -286,7 +286,7 @@ public final class LiveAgentWorkspaceGateway: AgentWorkspaceGateway {
         bakingSetup: String?,
         turnGroupID: String
     ) async throws -> AgentMutationOutcome<KitchenEnvironmentProfile> {
-        let prevProfile = RecipeViewModel.loadSavedKitchenProfile()
+        let prevProfile = RecipeViewModel.loadKitchenDefaultsProfile()
         let prevContext = recipeVM.bakingContext
 
         let updated = recipeVM.updateKitchenProfileFromAgent(

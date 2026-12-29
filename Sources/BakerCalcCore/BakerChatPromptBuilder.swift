@@ -97,7 +97,10 @@ public enum BakerChatPromptBuilder {
 
     /// Clean Markdown-only consultation system instruction for Stage 1 of the two-stage Baker Chat pipeline.
     /// Removes all JSON fence overhead so the consultation model focuses 100% on baking science and clarity.
-    public static func buildConsultationSystemInstruction(bundle: Bundle = .main) -> String {
+    public static func buildConsultationSystemInstruction(
+        activeStyle: BreadStyleID? = nil,
+        bundle: Bundle = .main
+    ) -> String {
         let basePersona: String
         if let url = bundle.url(forResource: "system-prompt", withExtension: "md", subdirectory: "prompts"),
            let loaded = try? String(contentsOf: url, encoding: .utf8),
@@ -109,13 +112,26 @@ public enum BakerChatPromptBuilder {
             """
         }
 
+        var styleBlock = ""
+        if let activeStyle {
+            let tpl = BreadStyleRegistry.template(for: activeStyle)
+            let aiProfile = BreadStyleAIProfileRegistry.profile(for: activeStyle)
+            styleBlock = """
+
+            ### Active Bread-Style Template: \(tpl.displayName) (`\(activeStyle.rawValue)`)
+            - **Authoritative Benchmarks:** \(aiProfile.authoritativeBenchmarks)
+            - **Style Focus & Science:** \(aiProfile.auditFocusDirective)
+            - **Visual & Sensory Rubric:** \(aiProfile.coachingVisualRubric)
+            """
+        }
+
         return """
-        \(basePersona)
+        \(basePersona)\(styleBlock)
 
         You are acting as the baker's live, interactive AI Baker Consultant inside the BakerCalc macOS app. The baker is asking specific questions about the recipe and baking process currently open in their calculator.
 
         ### Consultation Principles
-        - Ground every answer in the exact recipe weights, baker's percentages, levain split/PFF, yeast type (1 : 1.25 : 3 Instant : Active Dry : Fresh), batch scale, baker's notes/process, home temperatures, and target crumb/crust provided in the recipe context.
+        - Ground every answer in the exact recipe weights, baker's percentages, preferment/levain split & PFF, enrichments (fat/sugar/eggs/dairy), scald/soaker, inclusions, finishing, yeast type (1 : 1.25 : 3 Instant : Active Dry : Fresh), batch scale/geometry, baker's notes/process, home temperatures, and target crumb/crust provided in the recipe context.
         - When specific flours from the **BakerCalc Flour Database** are present in the recipe context, explicitly use their documented technical properties (**W-value strength**, **P/L tenacity/extensibility**, **protein %**, **ash % / extraction type**, **water absorption %**, **Hagberg Falling Number**, **milling method**, and **grain composition** like rye pentosans or spelt gluten fragility) to tailor hydration limits, autolyse length, folding intensity, fermentation/cold retard ceiling, and flour blend adjustments.
         - When Google Search / URL Context tools are enabled for this turn, verify real-world flour or mill specs directly from retrieved sources and cite them naturally.
         - Use metric units (grams to 0.1 g where appropriate, °C) and prioritize % volume-rise targets and tactile cues alongside clock estimates.
@@ -133,6 +149,7 @@ public enum BakerChatPromptBuilder {
         enableWebAccess: Bool,
         enableMemory: Bool,
         includeActiveRecipeContext: Bool = true,
+        activeStyle: BreadStyleID? = nil,
         bundle: Bundle = .main
     ) -> String {
         let basePersona: String
@@ -150,7 +167,22 @@ public enum BakerChatPromptBuilder {
             basePersona,
             """
             You are the baker's **Agentic AI Baker Consultant** inside the BakerCalc macOS app. Beyond giving baking-science advice, you have live tools to read and manage the baker's **Flour Database**, **Recipes Database**, **Baker's Logs**, **Active Calculator Workspace**, **Kitchen Environment Profile**\(enableMemory ? ", **Persistent Memory**" : "")\(enableWebAccess ? ", and the **Internet** (Google Search, URL Context, and native webpage/site crawling)" : "").
-            """,
+            """
+        ]
+
+        if includeActiveRecipeContext, let activeStyle {
+            let tpl = BreadStyleRegistry.template(for: activeStyle)
+            let aiProfile = BreadStyleAIProfileRegistry.profile(for: activeStyle)
+            sections.append("""
+            ### Active Bread-Style Template: \(tpl.displayName) (`\(activeStyle.rawValue)`)
+            - **Authoritative Benchmarks:** \(aiProfile.authoritativeBenchmarks)
+            - **Style Science & Focus:** \(aiProfile.auditFocusDirective)
+            - **Visual & Sensory Rubric:** \(aiProfile.coachingVisualRubric)
+            - **Tool Awareness:** When creating, updating, or filtering recipes/logs or running `calculate_baker_math`, preserve or explicitly set `bread_style`, `preferment_type`, and relevant enrichments (`fat_*`, `sweetener_*`, `egg_*`, `dairy_*`).
+            """)
+        }
+
+        sections.append(
             """
             ### End-to-End Plan Confirmation Workflow (CRITICAL)
             1. \(includeActiveRecipeContext
@@ -160,8 +192,7 @@ public enum BakerChatPromptBuilder {
             3. **Ask Once for the Complete End-to-End Plan:** Whenever you intend to create, update, duplicate, merge, restore, or delete any Flour (`upsert_flour`, `delete_flour`, `maintain_flour_database`), Saved Recipe (`upsert_recipe`, `delete_recipe`), Active Workspace/Kitchen Profile (`workspace_recipe` with `update`/`load_saved`/`update_kitchen_profile`), or delete a Memory (`delete_memory`), call `request_plan_approval` **ONCE** with the complete ordered list of every mutation you plan to run end-to-end.
             4. **Execute Uninterrupted Once Approved:** After `request_plan_approval` returns `approved: true`, execute all steps back-to-back without asking for individual confirmations. If the baker requests a revision (`approved: false, user_feedback: ...`), refine your plan and call `request_plan_approval` with the updated complete plan.
             5. **Purely Advisory Questions:** If the baker is only asking a question or exploring options without asking you to modify databases or load/save recipes right now, answer clearly in Markdown without calling `request_plan_approval`.
-            """
-        ]
+            """)
 
         if enableMemory {
             sections.append("""
@@ -225,14 +256,27 @@ public enum BakerChatPromptBuilder {
     /// Lightweight snapshot used to compute compact between-turn diffs instead of re-sending the entire recipe context.
     public struct RecipeStateDiffSnapshot: Equatable, Sendable {
         public let recipeName: String
+        public let breadStyle: BreadStyleID
+        public let prefermentType: PrefermentType
         public let totalFlourGrams: Double?
         public let totalWaterGrams: Double?
         public let hydrationPercent: Double?
+        public let effectiveLiquidHydrationPercent: Double?
         public let levainPercent: Double?
         public let levainHydration: Double
         public let saltPercent: Double?
         public let yeastPercent: Double?
         public let yeastType: YeastType
+        public let fatPercent: Double?
+        public let fatKind: FatKind
+        public let sweetenerPercent: Double?
+        public let sweetenerKind: SweetenerKind
+        public let eggPercent: Double?
+        public let eggKind: EggKind
+        public let dairyPercent: Double?
+        public let dairyKind: DairyKind
+        public let scaldSummary: String
+        public let geometrySummary: String
         public let totalDoughWeight: Double?
         public let loafCount: Int?
         public let effectiveFlourDescription: String
@@ -257,14 +301,35 @@ public enum BakerChatPromptBuilder {
             context: BakingContext
         ) {
             self.recipeName = recipeName.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.breadStyle = input.breadStyle
+            self.prefermentType = input.prefermentType
             self.totalFlourGrams = solved.totalFlour?.value ?? input.flourGrams
             self.totalWaterGrams = solved.totalWater?.value ?? input.waterGrams
             self.hydrationPercent = solved.trueHydrationPercent?.value ?? input.waterPercent
+            self.effectiveLiquidHydrationPercent = solved.effectiveLiquidHydrationPercent
             self.levainPercent = solved.levainPercent?.value ?? input.levainPercent
             self.levainHydration = input.levainHydration
             self.saltPercent = solved.saltPercent?.value ?? input.saltPercent
             self.yeastPercent = solved.yeastPercent?.value ?? input.yeastPercent
             self.yeastType = input.yeastType
+            self.fatPercent = solved.fatPercent?.value ?? input.fatPercent
+            self.fatKind = input.fatKind
+            self.sweetenerPercent = solved.sweetenerPercent?.value ?? input.sweetenerPercent
+            self.sweetenerKind = input.sweetenerKind
+            self.eggPercent = solved.eggPercent?.value ?? input.eggPercent
+            self.eggKind = input.eggKind
+            self.dairyPercent = solved.dairyPercent?.value ?? input.dairyPercent
+            self.dairyKind = input.dairyKind
+            if let scald = input.scaldOrSoaker, scald.dryPercentOfTotalFlour > 0.0001 {
+                self.scaldSummary = "\(scald.effectiveLabel) \(Int(scald.dryPercentOfTotalFlour.rounded()))% @ \(Int(scald.liquidRatioPercent.rounded()))%"
+            } else {
+                self.scaldSummary = ""
+            }
+            if let geo = input.geometrySpec {
+                self.geometrySummary = BatchGeometryCalculator.summaryLabel(for: geo) ?? ""
+            } else {
+                self.geometrySummary = ""
+            }
             self.totalDoughWeight = solved.totalDoughWeight?.value ?? input.targetDoughWeight
             self.loafCount = loafCount
             self.effectiveFlourDescription = context.effectiveFlourDescription.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -311,18 +376,31 @@ public enum BakerChatPromptBuilder {
         }
 
         diffString("Recipe Name", old.recipeName, new.recipeName)
+        if old.breadStyle != new.breadStyle {
+            changes.append("- Bread Style Template: \(old.breadStyle.displayName) → \(new.breadStyle.displayName)")
+        }
+        if old.prefermentType != new.prefermentType {
+            changes.append("- Preferment Mode: \(old.prefermentType.displayName) → \(new.prefermentType.displayName)")
+        }
         diffDouble("Total Flour", old.totalFlourGrams, new.totalFlourGrams, unit: " g")
         diffDouble("Total Water", old.totalWaterGrams, new.totalWaterGrams, unit: " g")
         diffDouble("True Hydration", old.hydrationPercent, new.hydrationPercent, unit: "%")
-        diffDouble("Levain", old.levainPercent, new.levainPercent, unit: "%")
+        diffDouble("Effective Liquid Hydration", old.effectiveLiquidHydrationPercent, new.effectiveLiquidHydrationPercent, unit: "%")
+        diffDouble("Preferment / Levain", old.levainPercent, new.levainPercent, unit: "%")
         if abs(old.levainHydration - new.levainHydration) > 0.05 {
-            changes.append("- Levain Hydration: \(fmt(old.levainHydration))% → \(fmt(new.levainHydration))%")
+            changes.append("- Preferment Hydration: \(fmt(old.levainHydration))% → \(fmt(new.levainHydration))%")
         }
         diffDouble("Yeast", old.yeastPercent, new.yeastPercent, unit: "%", tol: 0.005)
         if old.yeastType != new.yeastType {
             changes.append("- Yeast Type: \(old.yeastType.rawValue) → \(new.yeastType.rawValue)")
         }
         diffDouble("Salt", old.saltPercent, new.saltPercent, unit: "%", tol: 0.005)
+        diffDouble("\(new.fatKind.displayName)", old.fatPercent, new.fatPercent, unit: "%")
+        diffDouble("\(new.sweetenerKind.displayName)", old.sweetenerPercent, new.sweetenerPercent, unit: "%")
+        diffDouble("\(new.eggKind.displayName)", old.eggPercent, new.eggPercent, unit: "%")
+        diffDouble("\(new.dairyKind.displayName)", old.dairyPercent, new.dairyPercent, unit: "%")
+        diffString("Scald / Soaker", old.scaldSummary, new.scaldSummary)
+        diffString("Batch Geometry", old.geometrySummary, new.geometrySummary)
         diffDouble("Total Dough", old.totalDoughWeight, new.totalDoughWeight, unit: " g")
         if old.loafCount != new.loafCount {
             changes.append("- Loaves: \(old.loafCount.map(String.init) ?? "none") → \(new.loafCount.map(String.init) ?? "none")")

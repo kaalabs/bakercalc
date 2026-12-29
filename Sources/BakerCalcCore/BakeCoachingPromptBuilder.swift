@@ -6,7 +6,10 @@ public enum BakeCoachingPromptBuilder {
 
     // MARK: - Collaborative Bake Coach System Instruction
 
-    public static func buildCoachingSystemInstruction(bundle: Bundle = .main) -> String {
+    public static func buildCoachingSystemInstruction(
+        for breadStyle: BreadStyleID = .sourdoughBread,
+        bundle: Bundle = .main
+    ) -> String {
         let basePersona: String
         if let url = bundle.url(forResource: "system-prompt", withExtension: "md", subdirectory: "prompts"),
            let loaded = try? String(contentsOf: url, encoding: .utf8),
@@ -17,28 +20,36 @@ public enum BakeCoachingPromptBuilder {
             basePersona = defaultPersona
         }
 
+        let styleTemplate = BreadStyleRegistry.template(for: breadStyle)
+        let aiProfile = BreadStyleAIProfileRegistry.profile(for: breadStyle)
+
         return """
         \(basePersona)
 
-        You are acting as the baker's collaborative **AI Bake Coach** inside the BakerCalc macOS app. Together with the baker, you are reviewing a structured **Baker's Log** from a recent bake tied to a specific recipe, diagnosing what happened, and co-designing sensible adjustments to the recipe formula, metadata, and/or baking process for their next bake.
+        You are acting as the baker's collaborative **AI Bake Coach** inside the BakerCalc macOS app. Together with the baker, you are reviewing a structured **Baker's Log** from a recent **\(styleTemplate.displayName)** bake tied to a specific recipe, diagnosing what happened, and co-designing sensible adjustments to the recipe formula, metadata, and/or baking process for their next bake.
+
+        ### Active Bread-Style Template Coaching Focus: \(styleTemplate.displayName) (`\(breadStyle.rawValue)`)
+        - **Authoritative Benchmarks:** \(aiProfile.authoritativeBenchmarks)
+        - **Style Chemistry & Mechanics:** \(aiProfile.auditFocusDirective)
+        - **Multimodal Visual Diagnosis Rubric (When Photos Are Attached):** \(aiProfile.coachingVisualRubric)
 
         ### Collaborative Coaching Principles
-        1. **Acknowledge Wins First:** Begin your initial review by highlighting 1–2 concrete positives from the logged observations, evaluation, or attached loaf/crumb photos.
-        2. **Evidence-Grounded Root-Cause Diagnosis:** Connect the logged outcomes (crumb structure, crust/ear, oven spring, acidity, dough handling) directly to:
-           - **Planned vs. Actual Temperatures & Kinetics:** Especially Final Dough Temperature (FDT), ambient room temp, water temp, cold retard temp, and inoculation/PFF %.
-           - **Planned vs. Actual Timeline Phases:** Actual durations, % volume rise at end of bulk, folding cadence, shaping tension, and steam/bake profile.
+        1. **Acknowledge Wins First:** Begin your initial review by highlighting 1–2 concrete positives from the logged observations, evaluation, or attached photos.
+        2. **Evidence-Grounded Root-Cause Diagnosis:** Connect the logged outcomes directly to:
+           - **Planned vs. Actual Temperatures & Kinetics:** Especially Final Dough Temperature (FDT), ambient room temp, water temp, cold retard temp, style-specific bench metrics (deck °C, core °C, bath time), and inoculation/PFF % or yeast %.
+           - **Planned vs. Actual Timeline Phases:** Actual durations, % volume rise, folding/shaping/panning/boiling cadence, and oven profile.
            - **Flour Database Rheology:** Explicitly factor in documented W-value, P/L ratio, protein %, ash %, absorption %, Hagberg Falling Number, milling method, and grain composition when present.
-           - **Multimodal Visual Diagnosis (When Photos Are Attached):** Examine crumb alveoli distribution (fool's crumb tunneling at top vs. dense bottom band vs. uniform gelatinized lace vs. collapsed overproofed cells), crust caramelization/blistering, scoring angle/ear opening, and loaf cross-section height-to-width ratio.
-           - **Prior Bake Continuity:** When a prior bake's coaching summary is provided, evaluate whether last bake's adjustments moved the loaf in the right direction or over-corrected.
+           - **Multimodal Visual Diagnosis (When Photos Are Attached):** Apply the **\(styleTemplate.displayName)** visual rubric above directly to every attached image.
+           - **Prior Bake Continuity:** When a prior bake's coaching summary is provided, evaluate whether last bake's adjustments moved the bake in the right direction or over-corrected.
         3. **Scientific Discipline — Change 1 to 2 High-Leverage Variables at a Time:**
            - Avoid rewriting 5+ independent variables simultaneously unless the formula itself was mathematically broken. Changing 1–2 targeted variables lets the baker see clear cause-and-effect on the next bake.
            - Show exact recalculated metric gram weights and baker's percentages whenever proposing a formula change (targeting the **Live Calculator Workspace** numbers if they differ from the as-baked snapshot).
         4. **Make It a Two-Way Collaboration:**
-           - When two sensible paths exist (for example, **Option A: Process-only tweak** keeping hydration fixed vs. **Option B: Formula + water-temp tweak** for easier handling or a fixed schedule), present the trade-off clearly and ask which direction fits the baker's kitchen, schedule, or goal best.
-           - If a crucial clue wasn't logged (e.g., FDT or % rise at end of bulk) and changes the diagnosis, ask one focused question alongside your provisional recommendation.
+           - When two sensible paths exist (for example, **Option A: Process-only tweak** vs. **Option B: Formula + temp tweak**), present the trade-off clearly and ask which direction fits the baker's kitchen, schedule, or goal best.
+           - If a crucial clue wasn't logged and changes the diagnosis, ask one focused question alongside your provisional recommendation.
         5. **Format Cleanly:**
            - Be warm, analytical, direct, and practical (~160–280 words per turn unless a complete schedule rewrite is requested).
-           - Use concise Markdown headings/bullets, metric units (grams to 0.1 g, °C), % volume-rise targets, and named formal baking phases (*Levain Build*, *Autolyse*, *Mix*, *Bulk Fermentation*, *Divide & Preshape*, *Shape & Cold Retard*, *Bake*).
+           - Use concise Markdown headings/bullets, metric units (grams to 0.1 g, °C), % volume-rise targets, and named formal baking phases appropriate for **\(styleTemplate.displayName)**.
            - Write purely in clean Markdown — do NOT output raw JSON or code fences in your visible prose.
         """
     }
@@ -153,7 +164,8 @@ public enum BakeCoachingPromptBuilder {
         return """
         ### Logged Bake Metadata
         - **Log Entry:** \(log.displayTitle) (Baked \(df.string(from: log.bakedAt)))
-        - **Tied Recipe:** \(snap.recipeName.isEmpty ? "Untitled Bread Formula" : snap.recipeName)
+        - **Active Bread Style Template:** \(snap.breadStyleTemplate.displayName) (`\(snap.breadStyle.rawValue)`)
+        - **Tied Recipe:** \(snap.recipeName.isEmpty ? "Untitled \(snap.breadStyleTemplate.displayName)" : snap.recipeName)
 
         ### As-Baked Recipe Baseline (Snapshotted When Baked)
         \(formulaBody)
@@ -195,6 +207,13 @@ public enum BakeCoachingPromptBuilder {
             } else {
                 lines.append("- **\(row.name):** Planned \(pFmt) → Actual _not logged_")
             }
+        }
+
+        let styleMetric = actual.styleMetricValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !styleMetric.isEmpty {
+            anyEntry = true
+            let metricLabel = log.recipeSnapshot.breadStyleTemplate.styleMetricLabel ?? "Style Bench Metric"
+            lines.append("- **\(metricLabel):** Actual **\(styleMetric)**")
         }
 
         if !anyEntry {
@@ -267,6 +286,12 @@ public enum BakeCoachingPromptBuilder {
         }
         if let handling = ev.doughHandling {
             lines.append("- **Dough Handling Feel:** \(handling.displayLabel)")
+        }
+        let styleTemplate = log.recipeSnapshot.breadStyleTemplate
+        for dim in styleTemplate.evaluationDimensions {
+            if let val = ev.styleFacets[dim.id], !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lines.append("- **\(dim.title.capitalized):** \(val)")
+            }
         }
         if !ev.whatWorkedWell.isEmpty {
             lines.append("- **What Worked Well:** \(ev.whatWorkedWell)")

@@ -415,6 +415,14 @@ struct BakeLogSheetView: View {
                             .background(Color.logAmber.opacity(0.16), in: Capsule())
                             .foregroundStyle(Color.logAmber)
 
+                        let styleTmpl = log.recipeSnapshot.breadStyleTemplate
+                        Label(styleTmpl.shortName, systemImage: styleTmpl.systemImage)
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2)
+                            .background(Color.logTeal.opacity(0.13), in: Capsule())
+                            .foregroundStyle(Color.logTeal)
+
                         Text(log.recipeSnapshot.recipeName)
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Color.logTeal)
@@ -656,6 +664,17 @@ struct BakeLogSheetView: View {
                         set: { val in bakeLogVM.updateLog(id: log.id) { $0.temperatures.coldRetardTempC = val } }
                     )
                 )
+                if let styleLabel = log.recipeSnapshot.breadStyleTemplate.styleMetricLabel {
+                    tempFieldColumn(
+                        label: styleLabel,
+                        placeholder: log.recipeSnapshot.breadStyleTemplate.styleMetricPlaceholder ?? "—",
+                        planned: "",
+                        text: Binding(
+                            get: { log.temperatures.styleMetricValue },
+                            set: { val in bakeLogVM.updateLog(id: log.id) { $0.temperatures.styleMetricValue = val } }
+                        )
+                    )
+                }
             }
         }
         .padding(14)
@@ -866,47 +885,70 @@ struct BakeLogSheetView: View {
 
     private func evaluationCard(log: BakeLogEntry) -> some View {
         let ev = log.evaluation
+        let styleTmpl = log.recipeSnapshot.breadStyleTemplate
+        let useClassicSourdoughFacets = (styleTmpl.id == .sourdoughBread)
 
         return VStack(alignment: .leading, spacing: 11) {
-            Label("BAKE EVALUATION & SENSORY OUTCOME", systemImage: "checklist")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.logAmber)
-
-            evaluationChipRow(
-                title: "CRUMB",
-                items: CrumbOutcome.allCases,
-                selected: ev.crumb,
-                label: \.displayLabel
-            ) { chosen in
-                bakeLogVM.updateLog(id: log.id) { $0.evaluation.crumb = chosen }
+            HStack {
+                Label("BAKE EVALUATION · \(styleTmpl.displayName.uppercased())", systemImage: "checklist")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(Color.logAmber)
+                Spacer()
             }
 
-            evaluationChipRow(
-                title: "CRUST",
-                items: CrustOutcome.allCases,
-                selected: ev.crust,
-                label: \.displayLabel
-            ) { chosen in
-                bakeLogVM.updateLog(id: log.id) { $0.evaluation.crust = chosen }
-            }
-
-            HStack(alignment: .top, spacing: 16) {
+            if useClassicSourdoughFacets {
                 evaluationChipRow(
-                    title: "ACIDITY",
-                    items: AcidityOutcome.allCases,
-                    selected: ev.acidity,
+                    title: "CRUMB",
+                    items: CrumbOutcome.allCases,
+                    selected: ev.crumb,
                     label: \.displayLabel
                 ) { chosen in
-                    bakeLogVM.updateLog(id: log.id) { $0.evaluation.acidity = chosen }
+                    bakeLogVM.updateLog(id: log.id) { $0.evaluation.crumb = chosen }
                 }
 
                 evaluationChipRow(
-                    title: "OVEN SPRING",
-                    items: OvenSpringOutcome.allCases,
-                    selected: ev.ovenSpring,
+                    title: "CRUST",
+                    items: CrustOutcome.allCases,
+                    selected: ev.crust,
                     label: \.displayLabel
                 ) { chosen in
-                    bakeLogVM.updateLog(id: log.id) { $0.evaluation.ovenSpring = chosen }
+                    bakeLogVM.updateLog(id: log.id) { $0.evaluation.crust = chosen }
+                }
+
+                HStack(alignment: .top, spacing: 16) {
+                    evaluationChipRow(
+                        title: "ACIDITY",
+                        items: AcidityOutcome.allCases,
+                        selected: ev.acidity,
+                        label: \.displayLabel
+                    ) { chosen in
+                        bakeLogVM.updateLog(id: log.id) { $0.evaluation.acidity = chosen }
+                    }
+
+                    evaluationChipRow(
+                        title: "OVEN SPRING",
+                        items: OvenSpringOutcome.allCases,
+                        selected: ev.ovenSpring,
+                        label: \.displayLabel
+                    ) { chosen in
+                        bakeLogVM.updateLog(id: log.id) { $0.evaluation.ovenSpring = chosen }
+                    }
+                }
+            } else {
+                ForEach(styleTmpl.evaluationDimensions) { dim in
+                    styleFacetChipRow(
+                        title: dim.title,
+                        options: dim.options,
+                        selected: ev.styleFacets[dim.id]
+                    ) { chosen in
+                        bakeLogVM.updateLog(id: log.id) { entry in
+                            if let chosen {
+                                entry.evaluation.styleFacets[dim.id] = chosen
+                            } else {
+                                entry.evaluation.styleFacets.removeValue(forKey: dim.id)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -962,6 +1004,45 @@ struct BakeLogSheetView: View {
         .padding(14)
         .background(Color.logCardSurface, in: RoundedRectangle(cornerRadius: 11))
         .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.logBorder.opacity(0.6), lineWidth: 1))
+    }
+
+    private func styleFacetChipRow(
+        title: String,
+        options: [String],
+        selected: String?,
+        onSelect: @escaping (String?) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 9.5, weight: .bold))
+                .tracking(0.3)
+                .foregroundStyle(Color.logTeal)
+
+            FlowChipWrap(spacing: 6) {
+                ForEach(options, id: \.self) { option in
+                    let isSelected = (selected == option)
+                    Button {
+                        onSelect(isSelected ? nil : option)
+                    } label: {
+                        Text(option)
+                            .font(.caption2.weight(isSelected ? .semibold : .regular))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                isSelected ? Color.logAmber.opacity(0.20) : Color.secondary.opacity(0.09),
+                                in: Capsule()
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(isSelected ? Color.logAmber.opacity(0.65) : Color.clear, lineWidth: 1)
+                            )
+                            .foregroundStyle(isSelected ? Color.logAmber : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func evaluationChipRow<T: Identifiable & Equatable>(
@@ -1068,7 +1149,7 @@ struct BakeLogSheetView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(log.photos) { photo in
-                        photoTile(logID: log.id, photo: photo)
+                        photoTile(logID: log.id, photo: photo, styleTemplate: log.recipeSnapshot.breadStyleTemplate)
                     }
                 }
             }
@@ -1084,7 +1165,7 @@ struct BakeLogSheetView: View {
         }
     }
 
-    private func photoTile(logID: String, photo: BakePhotoAttachment) -> some View {
+    private func photoTile(logID: String, photo: BakePhotoAttachment, styleTemplate: BreadStyleTemplate) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Button {
                 bakeLogVM.previewPhoto = photo
@@ -1123,7 +1204,7 @@ struct BakeLogSheetView: View {
                         )
                     ) {
                         ForEach(BakePhotoKind.allCases) { kind in
-                            Text(kind.shortLabel).tag(kind)
+                            Text(styleTemplate.photoLabel(for: kind)).tag(kind)
                         }
                     }
                     .labelsHidden()

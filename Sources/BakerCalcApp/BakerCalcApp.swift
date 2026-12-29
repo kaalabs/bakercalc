@@ -49,7 +49,12 @@ struct BakerCalcApp: App {
             let app = NSApplication.shared
             app.setActivationPolicy(.prohibited)
             let vm = RecipeViewModel()
-            if args.contains("--sourdough") {
+            if let styleFlagIdx = args.firstIndex(of: "--style"),
+               args.indices.contains(styleFlagIdx + 1),
+               let styleID = BreadStyleID.parse(args[styleFlagIdx + 1]),
+               let firstStarter = BreadStyleRegistry.template(for: styleID).starterPresets.first {
+                vm.applyStarterPreset(firstStarter, preserveUndo: false)
+            } else if args.contains("--sourdough") {
                 vm.applyPreset(Self.makeSamplePDFRecipe(kind: .sourdough))
             } else if args.contains("--baguette") {
                 vm.applyPreset(Self.makeSamplePDFRecipe(kind: .baguette))
@@ -134,10 +139,15 @@ struct BakerCalcApp: App {
                 }
             )
             CommandGroup(replacing: .newItem) {
-                Button("Clear Formula") {
-                    viewModel.clearAll()
+                Button("New Formula from Template…") {
+                    viewModel.isQuickTemplatePickerPresented = true
                 }
                 .keyboardShortcut("n", modifiers: .command)
+
+                Button("Clear Current Variables") {
+                    viewModel.clearAll()
+                }
+                .keyboardShortcut("n", modifiers: [.command, .option])
             }
 
             CommandGroup(replacing: .saveItem) {
@@ -225,6 +235,12 @@ struct BakerCalcApp: App {
             }
 
             CommandMenu("Recipes") {
+                Button("New from Bread-Style Template…") {
+                    viewModel.isQuickTemplatePickerPresented = true
+                }
+
+                Divider()
+
                 if !viewModel.savedRecipes.isEmpty {
                     Section("Saved Recipes") {
                         ForEach(viewModel.savedRecipes) { recipe in

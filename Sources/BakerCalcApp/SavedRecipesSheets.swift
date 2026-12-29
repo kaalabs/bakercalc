@@ -29,6 +29,18 @@ struct SaveRecipeSheet: View {
         return custom.isEmpty ? viewModel.generatedSubtitleForCurrentRecipe : custom
     }
 
+    private var filteredSavedRecipes: [RecipePreset] {
+        guard let styleFilter = viewModel.manageStyleFilter else {
+            return viewModel.savedRecipes
+        }
+        return viewModel.savedRecipes.filter { $0.input.breadStyle == styleFilter }
+    }
+
+    private var presentStylesInSaved: [BreadStyleID] {
+        let styles = Set(viewModel.savedRecipes.map { $0.input.breadStyle })
+        return BreadStyleID.allCases.filter { styles.contains($0) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             // Header
@@ -86,9 +98,17 @@ struct SaveRecipeSheet: View {
                     .foregroundStyle(.secondary)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(trimmedName.isEmpty ? "Untitled Bread Formula" : trimmedName)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(trimmedName.isEmpty ? .secondary : .primary)
+                    HStack(spacing: 6) {
+                        Text(trimmedName.isEmpty ? "Untitled \(viewModel.activeTemplate.displayName)" : trimmedName)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(trimmedName.isEmpty ? .secondary : .primary)
+                        Label(viewModel.activeTemplate.shortName, systemImage: viewModel.activeTemplate.systemImage)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.sheetAmber.opacity(0.14), in: Capsule())
+                            .foregroundStyle(Color.sheetAmber)
+                    }
                     Text(previewSubtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -222,6 +242,18 @@ struct ManageSavedRecipesSheet: View {
     var bakeLogVM: BakeLogViewModel? = nil
     @Environment(\.dismiss) private var dismiss
 
+    private var filteredSavedRecipes: [RecipePreset] {
+        guard let styleFilter = viewModel.manageStyleFilter else {
+            return viewModel.savedRecipes
+        }
+        return viewModel.savedRecipes.filter { $0.input.breadStyle == styleFilter }
+    }
+
+    private var presentStylesInSaved: [BreadStyleID] {
+        let styles = Set(viewModel.savedRecipes.map { $0.input.breadStyle })
+        return BreadStyleID.allCases.filter { styles.contains($0) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
@@ -271,9 +303,21 @@ struct ManageSavedRecipesSheet: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 200)
             } else {
+                if presentStylesInSaved.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            styleFilterPill(title: "All (\(viewModel.savedRecipes.count))", style: nil)
+                            ForEach(presentStylesInSaved) { style in
+                                let count = viewModel.savedRecipes.filter { $0.input.breadStyle == style }.count
+                                styleFilterPill(title: "\(style.shortName) (\(count))", style: style)
+                            }
+                        }
+                    }
+                }
+
                 ScrollView {
                     VStack(spacing: 8) {
-                        ForEach(viewModel.savedRecipes) { recipe in
+                        ForEach(filteredSavedRecipes) { recipe in
                             recipeRow(recipe)
                         }
                     }
@@ -367,6 +411,13 @@ struct ManageSavedRecipesSheet: View {
                         HStack(spacing: 6) {
                             Text(recipe.name)
                                 .font(.subheadline.weight(.semibold))
+                            let styleTmpl = BreadStyleRegistry.template(for: recipe.input.breadStyle)
+                            Label(styleTmpl.shortName, systemImage: styleTmpl.systemImage)
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1)
+                                .background(Color.sheetAmber.opacity(0.14), in: Capsule())
+                                .foregroundStyle(Color.sheetAmber)
                             if isActive {
                                 Text("Active")
                                     .font(.caption2.weight(.semibold))
@@ -452,5 +503,18 @@ struct ManageSavedRecipesSheet: View {
             RoundedRectangle(cornerRadius: 9)
                 .stroke(isActive ? Color.sheetTeal.opacity(0.45) : Color.sheetBorder.opacity(0.6), lineWidth: 1)
         )
+    }
+
+    private func styleFilterPill(title: String, style: BreadStyleID?) -> some View {
+        let isSelected = (viewModel.manageStyleFilter == style)
+        return Button(title) {
+            viewModel.manageStyleFilter = style
+        }
+        .buttonStyle(.plain)
+        .font(.caption2.weight(isSelected ? .semibold : .regular))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(isSelected ? Color.sheetAmber.opacity(0.18) : Color.secondary.opacity(0.10), in: Capsule())
+        .foregroundStyle(isSelected ? Color.sheetAmber : .secondary)
     }
 }

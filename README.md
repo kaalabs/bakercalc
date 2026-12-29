@@ -4,8 +4,17 @@ A native macOS baker's recipe calculator built with SwiftUI & AppKit using profe
 
 ## Features
 
-- **Bidirectional Baker's Math Solver**: Enter any combination of **Flour**, **Water**, **Levain**, **Yeast**, optional **Salt**, and optional **Target Dough Weight** (in grams and/or baker's percentages) — leave any field blank and BakerCalc automatically calculates all missing variables.
-- **Levain Flour & Water Distribution**: Automatically breaks down levain at any hydration (e.g., 50%/60% stiff levain, 100% liquid levain, 125% wet levain) into its constituent flour and water, distributing them into the **Final Dough Mix (Net Dosages)**:
+- **10 Adaptive Bread-Style Templates & Quick Template Picker (`⌘N`)**:
+  - Choose from **Sourdough Bread**, **Regular Bread**, **Pizza**, **Focaccia**, **Baguette & Ciabatta**, **Enriched & Brioche**, **Pan & Sandwich**, **Rye & Whole Grain**, **Bagels & Pretzels**, and **Flatbreads**.
+  - Selecting a template dynamically adapts visible ingredient slots (with progressive disclosure & carried-over ingredient badges), **Preferment** mode (`Straight Dough`, `Sourdough Levain`, `Poolish`, `Biga`, `Pâte Fermentée`, `Rye Sauerteig`), **Recipe Context** metadata chips, **Baker's Notes** phase skeletons, **Baker's Log** bench metrics & sensory evaluation dimensions, **A5 Print & Bench Log Sheets**, and **universal AI expertise** across all Gemini workflows.
+  - Non-destructive switching preserves entered weights and offers a one-click **Load Starter Preset** banner with **Undo**; curated sub-style starter formulas stay separate from **Saved Recipes** until explicitly saved.
+  - **Two-Layer Kitchen Defaults**: Shares room & fridge temperatures globally across styles while saving per-style default proofing vessel, baking setup, and pan/tin geometry.
+- **Expanded Bidirectional Baker's Math Solver & Batch Geometry Scalers**:
+  - Enter any combination of **Flour**, **Water**, **Preferment/Levain**, **Yeast**, **Salt**, plus optional **Oil/Butter/Fat**, **Sugar/Honey/Malt**, **Eggs/Yolks**, **Milk/Yogurt/Dairy**, **Scald/Tangzhong/Yudane/Seed Soaker**, **Dough Inclusions**, **Finishing/Brine/Bath/Toppings**, and **Target Dough Weight**.
+  - **Dual Hydration Tracking**: Computes **True Water Hydration %** alongside **Effective Liquid Hydration %** (accounting for water in eggs, milk, yogurt, butter, and honey — including zero-water brioche).
+  - **Batch Geometry Scalers**: Deterministically computes target dough weight for **Pizza Rounds** (Ø cm × thickness `g/cm²`), **Pizza / Focaccia Pans** (L × W cm × `g/cm²`), and **Pullman / Loaf Tins** (L × W × H cm³ × `g/cm³`).
+  - **Style-Calibrated Advisories**: Thresholds adapt to the active template (e.g., 52–58% bagel hydration, 80–90% focaccia hydration, 2.5–3.0% Neapolitan pizza salt, 30–50% rye Sauerteig PFF, and osmotolerant yeast alerts above 8% sugar).
+- **Levain & Preferment Flour/Water Distribution**: Automatically breaks down any preferment (50%/60% stiff levain or biga, 100% liquid levain or poolish, 125% wet levain) and flour scalds (Tangzhong/Yudane/Brühstück) into their constituent flour and water, distributing them cleanly into the **Final Dough Mix (Net Dosages)**:
   - $\text{Levain Flour} = \frac{\text{Levain Weight}}{1 + H_{\text{levain}}/100}$
   - $\text{Levain Water} = \text{Levain Weight} - \text{Levain Flour}$
   - $\text{Net Flour} = \text{Total Flour} - \text{Levain Flour}$

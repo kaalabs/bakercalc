@@ -282,14 +282,15 @@ public struct BakeLogStore: Sendable {
         df.dateStyle = .medium
         df.timeStyle = .short
 
+        let styleTemplate = log.recipeSnapshot.breadStyleTemplate
         var lines: [String] = [
             "# \(log.recipeSnapshot.recipeName.isEmpty ? "Untitled Recipe" : log.recipeSnapshot.recipeName) — \(log.displayTitle)",
-            "_Baked \(df.string(from: log.bakedAt)) · As-Baked Formula: \(log.recipeSnapshot.subtitle)_",
+            "_Style: \(styleTemplate.displayName) · Baked \(df.string(from: log.bakedAt)) · As-Baked Formula: \(log.recipeSnapshot.subtitle)_",
             ""
         ]
 
         if log.temperatures.hasAnyValue {
-            lines.append("## Temperatures")
+            lines.append("## Temperatures & Bench Metrics")
             let t = log.temperatures
             var items: [String] = []
             if !t.ambientTempC.isEmpty { items.append("Ambient: \(t.ambientTempC)") }
@@ -297,6 +298,10 @@ public struct BakeLogStore: Sendable {
             if !t.waterTempC.isEmpty { items.append("Water: \(t.waterTempC)") }
             if !t.finalDoughTempC.isEmpty { items.append("Dough (FDT): \(t.finalDoughTempC)") }
             if !t.coldRetardTempC.isEmpty { items.append("Retard: \(t.coldRetardTempC)") }
+            if !t.styleMetricValue.isEmpty {
+                let metricTitle = styleTemplate.styleMetricLabel ?? "Style Metric"
+                items.append("\(metricTitle): \(t.styleMetricValue)")
+            }
             lines.append(items.map { "- \($0)" }.joined(separator: "\n"))
             lines.append("")
         }

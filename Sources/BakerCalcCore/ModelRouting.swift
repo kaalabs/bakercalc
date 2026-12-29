@@ -258,7 +258,10 @@ public enum ModelRoutingPlan {
     ) -> Bool {
         if solved.hasLevain && solved.hasYeast { return true }
         if context.flourBlend.count >= 2 { return true }
-        if (solved.trueHydrationPercent?.value ?? 0) >= 80.0 { return true }
+        if (solved.effectiveLiquidHydrationPercent ?? solved.trueHydrationPercent?.value ?? 0) >= 80.0 { return true }
+        if solved.totalEnrichmentPercent >= 25.0 { return true }
+        if solved.hasScaldOrSoaker && (solved.hasLevain || solved.hasEnrichments) { return true }
+        if input.breadStyle == .ryeAndWholeGrain { return true }
         let metrics = context.flourBlendMetrics
         if metrics.nonStandardWheatPercent >= 15.0 || metrics.highExtractionOrWholeGrainPercent >= 35.0 {
             return true

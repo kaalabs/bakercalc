@@ -1923,7 +1923,8 @@ public enum FlourWebSearchPromptBuilder {
         mode: FlourSearchMode = .auto,
         existingBrandHint: String? = nil,
         existingCountryHint: String? = nil,
-        existingFlours: [FlourProfile] = []
+        existingFlours: [FlourProfile] = [],
+        activeBreadStyle: BreadStyleID? = nil
     ) -> String {
         var lines: [String] = [
             "Search the web for official technical baking specifications for the following flour query:",
@@ -1936,6 +1937,11 @@ public enum FlourWebSearchPromptBuilder {
         }
         if let country = existingCountryHint?.trimmingCharacters(in: .whitespacesAndNewlines), !country.isEmpty {
             lines.append("**Country Hint:** \(country)")
+        }
+        if let style = activeBreadStyle {
+            let tpl = BreadStyleRegistry.template(for: style)
+            let profile = BreadStyleAIProfileRegistry.profile(for: style)
+            lines.append("**Active BakerCalc Bread Style:** \(tpl.displayName) — include flours well-suited to this style (e.g., \(profile.flourSearchStyleHint)).")
         }
 
         lines.append("")

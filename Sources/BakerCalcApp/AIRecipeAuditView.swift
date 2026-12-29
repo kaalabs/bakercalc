@@ -17,12 +17,9 @@ struct AIRecipeAuditView: View {
     @Bindable var bakeLogVM: BakeLogViewModel
     @FocusState private var isFollowUpFocused: Bool
 
-    private let quickFollowUps: [String] = [
-        "How should I adjust for 11% protein flour?",
-        "Adapt fermentation for an 18°C kitchen",
-        "Shorten bulk fermentation to ~3 hours",
-        "What target FDT & water temp should I use?"
-    ]
+    private var quickFollowUps: [String] {
+        BreadStyleAIProfileRegistry.profile(for: recipeVM.breadStyle).auditQuickFollowUps
+    }
 
     var body: some View {
         let solved = recipeVM.solved

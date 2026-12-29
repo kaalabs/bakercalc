@@ -272,6 +272,7 @@ public struct AgentMemoryStore: Sendable {
     public func buildPromptMemoryBrief(
         activeRecipeID: String? = nil,
         activeFlourIDs: [String] = [],
+        activeBreadStyle: BreadStyleID? = nil,
         maxChars: Int = 2_600,
         in memories: [AgentMemoryItem]? = nil
     ) -> String? {
@@ -309,15 +310,29 @@ public struct AgentMemoryStore: Sendable {
             }
         appendSection("Core Preferences & Kitchen Profile", items: core, maxItems: 8)
 
-        // 2. Memories explicitly linked to the active recipe or active flour blend
+        // 2. Memories explicitly linked to the active recipe, active flour blend, or active bread-style template
+        let styleTag = activeBreadStyle.map { "style:\($0.rawValue)" }
+        let styleNameLower = activeBreadStyle?.shortName.lowercased()
         let entityLinked = allActive
             .filter { item in
                 let recipeHit = activeRecipeID.map { item.linkedRecipeIDs.contains($0) } ?? false
                 let flourHit = !activeFlourSet.isEmpty && !Set(item.linkedFlourIDs).isDisjoint(with: activeFlourSet)
-                return recipeHit || flourHit
+                let styleTagHit = styleTag.map { tag in item.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } } ?? false
+                let styleTextHit = styleNameLower.map { s in
+                    item.title.lowercased().contains(s) || item.tags.contains { $0.lowercased() == s }
+                } ?? false
+                return recipeHit || flourHit || styleTagHit || styleTextHit
             }
-            .sorted { $0.updatedAt > $1.updatedAt }
-        appendSection("Relevant to Open Recipe & Flours", items: entityLinked, maxItems: 6)
+            .sorted { lhs, rhs in
+                let lDirect = (activeRecipeID.map { lhs.linkedRecipeIDs.contains($0) } ?? false)
+                    || (!activeFlourSet.isEmpty && !Set(lhs.linkedFlourIDs).isDisjoint(with: activeFlourSet))
+                let rDirect = (activeRecipeID.map { rhs.linkedRecipeIDs.contains($0) } ?? false)
+                    || (!activeFlourSet.isEmpty && !Set(rhs.linkedFlourIDs).isDisjoint(with: activeFlourSet))
+                if lDirect != rDirect { return lDirect }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+        let sectionLabel = activeBreadStyle.map { "Relevant to Open Recipe, Flours & \($0.shortName)" } ?? "Relevant to Open Recipe & Flours"
+        appendSection(sectionLabel, items: entityLinked, maxItems: 6)
 
         // 3. Recent bake feedback & agent notes
         let recentFeedback = allActive

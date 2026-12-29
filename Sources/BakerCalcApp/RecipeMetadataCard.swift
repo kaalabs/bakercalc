@@ -17,6 +17,7 @@ struct RecipeMetadataCard: View {
 
     var body: some View {
         let ctx = viewModel.bakingContext
+        let chips = viewModel.activeTemplate.metadataChips
         let envGoalsCount = ctx.envAndGoalsFilledCount
         let envGoalsTotal = BakingContext.envAndGoalsTotalCount
         let hasCoreTemps = ctx.hasCoreTemperatures
@@ -71,7 +72,7 @@ struct RecipeMetadataCard: View {
                     // SECTION 2: HOME ENVIRONMENT & EQUIPMENT
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Label("HOME ENVIRONMENT & EQUIPMENT", systemImage: "house")
+                            Label("HOME ENVIRONMENT & \(viewModel.activeTemplate.shortName.uppercased()) EQUIPMENT", systemImage: "house")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(Color.metaAmber)
                             Spacer()
@@ -79,14 +80,14 @@ struct RecipeMetadataCard: View {
                                 viewModel.saveCurrentAsKitchenDefaults()
                             } label: {
                                 Label(
-                                    viewModel.kitchenProfileSavedConfirmation ? "Kitchen Saved" : "Save Kitchen Defaults",
+                                    viewModel.kitchenProfileSavedConfirmation ? viewModel.kitchenProfileSavedLabel : "Save \(viewModel.activeTemplate.shortName) Defaults",
                                     systemImage: viewModel.kitchenProfileSavedConfirmation ? "checkmark.circle.fill" : "square.and.arrow.down"
                                 )
                                 .font(.caption2.weight(.medium))
                             }
                             .buttonStyle(.link)
                             .foregroundStyle(viewModel.kitchenProfileSavedConfirmation ? Color.metaTeal : Color.metaAmber)
-                            .help("Remember your room temp, fridge temp, proofing vessel, and baking setup across all recipes")
+                            .help("Saves shared room/fridge °C globally and remembers this proofing vessel, baking setup & pan/ball geometry for \(viewModel.activeTemplate.displayName)")
                         }
 
                         // Ambient Room Temp + Cold Retard Temp
@@ -95,7 +96,7 @@ struct RecipeMetadataCard: View {
                                 label: "Ambient Room Temp",
                                 placeholder: "e.g. 21°C",
                                 text: $viewModel.bakingContext.ambientTempC,
-                                presets: ["18°C", "20°C", "21°C", "23°C", "25°C"],
+                                presets: chips.ambientTempPresets,
                                 isImportantMissing: viewModel.bakingContext.ambientTempC.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             )
 
@@ -103,29 +104,25 @@ struct RecipeMetadataCard: View {
                                 label: "Cold Retard Temp",
                                 placeholder: "e.g. 4°C",
                                 text: $viewModel.bakingContext.coldRetardTempC,
-                                presets: ["3°C", "4°C", "6°C", "8°C", "10°C"],
+                                presets: chips.coldRetardTempPresets,
                                 isImportantMissing: viewModel.bakingContext.coldRetardTempC.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             )
                         }
 
                         // Proofing Vessel
                         fieldWithChips(
-                            label: "Proofing Vessel",
-                            placeholder: "e.g. Cane banneton / linen-lined bowl",
+                            label: "Proofing Vessel (\(viewModel.activeTemplate.shortName))",
+                            placeholder: viewModel.activeTemplate.defaultEquipment.proofingVessel,
                             text: $viewModel.bakingContext.proofingVessel,
-                            chips: ["Cane banneton", "Linen-lined bowl", "Loaf pan"]
+                            chips: chips.proofingVessels
                         )
 
                         // Baking Setup
                         fieldWithChips(
-                            label: "Baking Setup",
-                            placeholder: "e.g. Preheated Dutch oven 250°C (20m lid on / 20m off @ 220°C)",
+                            label: "Baking Setup (\(viewModel.activeTemplate.shortName))",
+                            placeholder: viewModel.activeTemplate.defaultEquipment.bakingSetup,
                             text: $viewModel.bakingContext.bakingSetup,
-                            chips: [
-                                "Dutch oven 250°C (20m on / 20m off @ 220°C)",
-                                "Baking steel 250°C + steam tray",
-                                "Cast-iron combo cooker 250°C"
-                            ]
+                            chips: chips.bakingSetups
                         )
                     }
 
@@ -169,30 +166,26 @@ struct RecipeMetadataCard: View {
                         fieldWithChips(
                             label: ctx.flourBlend.isEmpty ? "Flour Blend & Protein % (or pick from Flour DB)" : "Additional Flour Notes (Optional)",
                             placeholder: ctx.flourBlend.isEmpty
-                                ? "e.g. 100% bread flour (12.5%) or 85% T65 / 15% whole wheat"
+                                ? (chips.flourExamples.first ?? "e.g. 100% bread flour (12.5%)")
                                 : "e.g. Freshly stone-milled batch, sifted 10% bran, etc.",
                             text: $viewModel.bakingContext.flourDescription,
-                            chips: ctx.flourBlend.isEmpty ? [
-                                "100% bread flour (12.5% protein)",
-                                "85% T65 / 15% whole wheat",
-                                "100% all-purpose (11% protein)"
-                            ] : []
+                            chips: ctx.flourBlend.isEmpty ? chips.flourExamples : []
                         )
 
                         HStack(alignment: .top, spacing: 10) {
                             temperatureField(
                                 label: "Water Temp (Optional)",
-                                placeholder: "e.g. 32°C",
+                                placeholder: "e.g. \(chips.waterTempPresets.first ?? "28°C")",
                                 text: $viewModel.bakingContext.waterTemperatureC,
-                                presets: ["20°C", "28°C", "32°C", "38°C"],
+                                presets: chips.waterTempPresets,
                                 isImportantMissing: false
                             )
 
                             fieldWithChips(
-                                label: "Levain State",
-                                placeholder: "e.g. Used at peak (tripled)",
+                                label: "\(viewModel.prefermentType == .straightDough ? "Preferment" : viewModel.prefermentType.shortName) State",
+                                placeholder: chips.prefermentStates.first ?? "e.g. Used at peak",
                                 text: $viewModel.bakingContext.levainState,
-                                chips: ["At peak (2.5–3×)", "Young / rising", "Just past peak"]
+                                chips: chips.prefermentStates
                             )
                         }
                     }
@@ -208,32 +201,32 @@ struct RecipeMetadataCard: View {
                         HStack(alignment: .top, spacing: 10) {
                             fieldWithChips(
                                 label: "Target Crumb",
-                                placeholder: "e.g. Open and airy",
+                                placeholder: chips.targetCrumbs.first ?? "e.g. Open and airy",
                                 text: $viewModel.bakingContext.targetCrumb,
-                                chips: ["Open & airy", "Even & tender", "Custardy & wild"]
+                                chips: chips.targetCrumbs
                             )
 
                             fieldWithChips(
                                 label: "Target Crust",
-                                placeholder: "e.g. Thin and crispy",
+                                placeholder: chips.targetCrusts.first ?? "e.g. Thin and crispy",
                                 text: $viewModel.bakingContext.targetCrust,
-                                chips: ["Thin & crispy", "Thick & blistered", "Soft & golden"]
+                                chips: chips.targetCrusts
                             )
                         }
 
                         HStack(alignment: .top, spacing: 10) {
                             fieldWithChips(
                                 label: "Flavor Profile",
-                                placeholder: "e.g. Mild and lactic",
+                                placeholder: chips.flavorProfiles.first ?? "e.g. Mild and lactic",
                                 text: $viewModel.bakingContext.flavorProfile,
-                                chips: ["Mild & lactic", "Balanced tang", "Pronounced sour"]
+                                chips: chips.flavorProfiles
                             )
 
                             fieldWithChips(
                                 label: "Schedule Constraints",
-                                placeholder: "e.g. 3–4h bulk, bake next AM",
+                                placeholder: chips.scheduleConstraints.first ?? "e.g. Same-day bake",
                                 text: $viewModel.bakingContext.scheduleConstraints,
-                                chips: ["3–4h bulk, bake AM", "Same-day bake", "14–16h cold retard"]
+                                chips: chips.scheduleConstraints
                             )
                         }
                     }

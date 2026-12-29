@@ -285,7 +285,7 @@ public struct BakingContext: Codable, Equatable, Sendable {
     }
 }
 
-/// Persisted kitchen environment profile (Section 2) that can be saved once and reused across recipes.
+/// Persisted kitchen environment profile (legacy flat Section 2 model, retained for backward compatibility).
 public struct KitchenEnvironmentProfile: Codable, Equatable, Sendable {
     public var ambientTempC: String
     public var coldRetardTempC: String
@@ -316,6 +316,106 @@ public struct KitchenEnvironmentProfile: Codable, Equatable, Sendable {
         context.coldRetardTempC = coldRetardTempC
         context.proofingVessel = proofingVessel
         context.bakingSetup = bakingSetup
+    }
+}
+
+/// Two-layer Kitchen Defaults profile:
+/// - **Shared Layer:** Home room (`ambientTempC`) and fridge (`coldRetardTempC`) temperatures.
+/// - **Per-Style Layer:** Equipment (`proofingVessel`, `bakingSetup`) and preferred pan/ball geometry per `BreadStyleID`.
+public struct KitchenDefaultsProfile: Codable, Equatable, Sendable {
+    public var ambientTempC: String
+    public var coldRetardTempC: String
+    public var styleEquipment: [BreadStyleID: StyleEquipmentDefaults]
+
+    public init(
+        ambientTempC: String = "",
+        coldRetardTempC: String = "",
+        styleEquipment: [BreadStyleID: StyleEquipmentDefaults] = [:]
+    ) {
+        self.ambientTempC = ambientTempC
+        self.coldRetardTempC = coldRetardTempC
+        self.styleEquipment = styleEquipment
+    }
+
+    /// Migrates a legacy single-profile `KitchenEnvironmentProfile` losslessly into the two-layer structure.
+    public init(migrating legacy: KitchenEnvironmentProfile, defaultStyle: BreadStyleID = .sourdoughBread) {
+        self.ambientTempC = legacy.ambientTempC
+        self.coldRetardTempC = legacy.coldRetardTempC
+        let equip = StyleEquipmentDefaults(
+            proofingVessel: legacy.proofingVessel,
+            bakingSetup: legacy.bakingSetup
+        )
+        self.styleEquipment = equip.isEmpty ? [:] : [defaultStyle: equip]
+    }
+
+    /// Returns the baker's saved equipment for `style` if configured, or `nil` if none saved for this style yet.
+    public func savedEquipment(for style: BreadStyleID) -> StyleEquipmentDefaults? {
+        guard let equip = styleEquipment[style], !equip.isEmpty else { return nil }
+        return equip
+    }
+
+    /// Returns saved equipment for `style`, falling back to the template's curated defaults when unset.
+    public func effectiveEquipment(for style: BreadStyleID) -> StyleEquipmentDefaults {
+        if let saved = savedEquipment(for: style) {
+            return saved
+        }
+        return BreadStyleRegistry.template(for: style).defaultEquipment
+    }
+
+    /// Applies shared room/fridge temps plus this style's saved equipment (or template defaults when `fallbackToTemplateDefaults` is true).
+    public func apply(
+        to context: inout BakingContext,
+        for style: BreadStyleID,
+        fallbackToTemplateDefaults: Bool = false
+    ) {
+        if !ambientTempC.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            context.ambientTempC = ambientTempC
+        }
+        if !coldRetardTempC.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            context.coldRetardTempC = coldRetardTempC
+        }
+        if let saved = savedEquipment(for: style) {
+            if !saved.proofingVessel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                context.proofingVessel = saved.proofingVessel
+            }
+            if !saved.bakingSetup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                context.bakingSetup = saved.bakingSetup
+            }
+        } else if fallbackToTemplateDefaults {
+            let def = BreadStyleRegistry.template(for: style).defaultEquipment
+            context.proofingVessel = def.proofingVessel
+            context.bakingSetup = def.bakingSetup
+        }
+    }
+
+    /// Returns an updated copy saving shared room/fridge temps and `style`'s equipment & optional pan/ball geometry.
+    public func updating(
+        from context: BakingContext,
+        geometry: BatchGeometrySpec? = nil,
+        for style: BreadStyleID
+    ) -> KitchenDefaultsProfile {
+        var copy = self
+        copy.ambientTempC = context.ambientTempC
+        copy.coldRetardTempC = context.coldRetardTempC
+        var equip = copy.styleEquipment[style] ?? StyleEquipmentDefaults()
+        equip.proofingVessel = context.proofingVessel
+        equip.bakingSetup = context.bakingSetup
+        if let geometry {
+            equip.defaultGeometrySpec = geometry
+        }
+        copy.styleEquipment[style] = equip
+        return copy
+    }
+
+    /// Legacy flat projection for interoperability with older APIs.
+    public func legacyProjection(for style: BreadStyleID = .sourdoughBread) -> KitchenEnvironmentProfile {
+        let equip = savedEquipment(for: style) ?? StyleEquipmentDefaults()
+        return KitchenEnvironmentProfile(
+            ambientTempC: ambientTempC,
+            coldRetardTempC: coldRetardTempC,
+            proofingVessel: equip.proofingVessel,
+            bakingSetup: equip.bakingSetup
+        )
     }
 }
 
@@ -445,27 +545,44 @@ public struct FormulaPatch: Codable, Equatable, Sendable {
     public let waterPercent: Double?
     public let levainPercent: Double?
     public let levainHydration: Double?
+    public let prefermentType: PrefermentType?
     public let saltPercent: Double?
     public let yeastPercent: Double?
+    public let fatPercent: Double?
+    public let sweetenerPercent: Double?
+    public let eggPercent: Double?
+    public let dairyPercent: Double?
 
     public init(
         summaryLabel: String? = nil,
         waterPercent: Double? = nil,
         levainPercent: Double? = nil,
         levainHydration: Double? = nil,
+        prefermentType: PrefermentType? = nil,
         saltPercent: Double? = nil,
-        yeastPercent: Double? = nil
+        yeastPercent: Double? = nil,
+        fatPercent: Double? = nil,
+        sweetenerPercent: Double? = nil,
+        eggPercent: Double? = nil,
+        dairyPercent: Double? = nil
     ) {
         self.summaryLabel = summaryLabel
         self.waterPercent = waterPercent
         self.levainPercent = levainPercent
         self.levainHydration = levainHydration
+        self.prefermentType = prefermentType
         self.saltPercent = saltPercent
         self.yeastPercent = yeastPercent
+        self.fatPercent = fatPercent
+        self.sweetenerPercent = sweetenerPercent
+        self.eggPercent = eggPercent
+        self.dairyPercent = dairyPercent
     }
 
     public var hasChanges: Bool {
-        waterPercent != nil || levainPercent != nil || levainHydration != nil || saltPercent != nil || yeastPercent != nil
+        waterPercent != nil || levainPercent != nil || levainHydration != nil || prefermentType != nil
+            || saltPercent != nil || yeastPercent != nil || fatPercent != nil || sweetenerPercent != nil
+            || eggPercent != nil || dairyPercent != nil
     }
 
     public var autoSummary: String {
@@ -474,10 +591,15 @@ public struct FormulaPatch: Codable, Equatable, Sendable {
         }
         var parts: [String] = []
         if let w = waterPercent { parts.append("Hydration \(WeightRoundingMode.formatPercent(w))") }
-        if let l = levainPercent { parts.append("Levain \(WeightRoundingMode.formatPercent(l))") }
-        if let lh = levainHydration { parts.append("Levain Hydr. \(WeightRoundingMode.formatPercent(lh))") }
+        if let pt = prefermentType { parts.append("Preferment \(pt.shortName)") }
+        if let l = levainPercent { parts.append("Preferment \(WeightRoundingMode.formatPercent(l))") }
+        if let lh = levainHydration { parts.append("Pref. Hydr. \(WeightRoundingMode.formatPercent(lh))") }
         if let s = saltPercent { parts.append("Salt \(WeightRoundingMode.formatPercent(s, isMicroIngredient: true))") }
         if let y = yeastPercent { parts.append("Yeast \(WeightRoundingMode.formatPercent(y, isMicroIngredient: true))") }
+        if let f = fatPercent { parts.append("Fat/Oil \(WeightRoundingMode.formatPercent(f))") }
+        if let sw = sweetenerPercent { parts.append("Sweetener \(WeightRoundingMode.formatPercent(sw))") }
+        if let e = eggPercent { parts.append("Eggs \(WeightRoundingMode.formatPercent(e))") }
+        if let d = dairyPercent { parts.append("Dairy \(WeightRoundingMode.formatPercent(d))") }
         return parts.joined(separator: " · ")
     }
 
@@ -486,8 +608,32 @@ public struct FormulaPatch: Codable, Equatable, Sendable {
         case waterPercent = "water_percent"
         case levainPercent = "levain_percent"
         case levainHydration = "levain_hydration"
+        case prefermentType = "preferment_type"
         case saltPercent = "salt_percent"
         case yeastPercent = "yeast_percent"
+        case fatPercent = "fat_percent"
+        case sweetenerPercent = "sweetener_percent"
+        case eggPercent = "egg_percent"
+        case dairyPercent = "dairy_percent"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.summaryLabel = try c.decodeIfPresent(String.self, forKey: .summaryLabel)
+        self.waterPercent = try c.decodeIfPresent(Double.self, forKey: .waterPercent)
+        self.levainPercent = try c.decodeIfPresent(Double.self, forKey: .levainPercent)
+        self.levainHydration = try c.decodeIfPresent(Double.self, forKey: .levainHydration)
+        if let rawPref = try c.decodeIfPresent(String.self, forKey: .prefermentType) {
+            self.prefermentType = PrefermentType.parse(rawPref)
+        } else {
+            self.prefermentType = nil
+        }
+        self.saltPercent = try c.decodeIfPresent(Double.self, forKey: .saltPercent)
+        self.yeastPercent = try c.decodeIfPresent(Double.self, forKey: .yeastPercent)
+        self.fatPercent = try c.decodeIfPresent(Double.self, forKey: .fatPercent)
+        self.sweetenerPercent = try c.decodeIfPresent(Double.self, forKey: .sweetenerPercent)
+        self.eggPercent = try c.decodeIfPresent(Double.self, forKey: .eggPercent)
+        self.dairyPercent = try c.decodeIfPresent(Double.self, forKey: .dairyPercent)
     }
 }
 
@@ -872,8 +1018,13 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                                     "water_percent": ["type": ["number", "null"]],
                                     "levain_percent": ["type": ["number", "null"]],
                                     "levain_hydration": ["type": ["number", "null"]],
+                                    "preferment_type": ["type": ["string", "null"], "enum": ["none", "sourdough_levain", "poolish", "biga", "pate_fermentee", "rye_sauerteig", NSNull()]],
                                     "salt_percent": ["type": ["number", "null"]],
-                                    "yeast_percent": ["type": ["number", "null"]]
+                                    "yeast_percent": ["type": ["number", "null"]],
+                                    "fat_percent": ["type": ["number", "null"]],
+                                    "sweetener_percent": ["type": ["number", "null"]],
+                                    "egg_percent": ["type": ["number", "null"]],
+                                    "dairy_percent": ["type": ["number", "null"]]
                                 ]
                             ]
                         ],

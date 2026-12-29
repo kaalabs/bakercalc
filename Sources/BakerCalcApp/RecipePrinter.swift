@@ -15,6 +15,7 @@ enum RecipePrinter {
             bakerNotes: viewModel.bakerNotes,
             bakingContext: viewModel.bakingContext,
             loafCount: viewModel.loafCount,
+            geometrySpec: viewModel.geometrySpec,
             roundingMode: viewModel.roundingMode,
             solved: viewModel.solved,
             layout: viewModel.printLayout,

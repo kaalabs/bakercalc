@@ -20,9 +20,15 @@ public struct StepDuration: Equatable, Sendable {
         abs(maxMinutes - minMinutes) >= 0.5
     }
 
-    /// Compact bakery display label (e.g. "45m", "45–60m", "~4.5h", "14–16h", "14h 25m").
+    /// Compact bakery display label (e.g. "90s", "60–90s", "45m", "45–60m", "~4.5h", "14–16h", "14h 25m").
     public var formattedCompact: String {
         if isRange {
+            // Sub-2-minute second ranges (e.g. 60–90s Neapolitan pizza bake or 45–60s bagel boil)
+            if minMinutes < 1.5 && maxMinutes <= 2.0 && (minMinutes < 1.0 || maxMinutes - minMinutes < 1.0) {
+                let s1 = max(1, Int((minMinutes * 60.0).rounded()))
+                let s2 = max(1, Int((maxMinutes * 60.0).rounded()))
+                return "\(s1)–\(s2)s"
+            }
             // Keep minute-based ranges readable in minutes (e.g., 25–30m, 45–60m, 60–75m)
             if minMinutes < 60 && maxMinutes <= 90 {
                 return "\(Int(minMinutes.rounded()))–\(Int(maxMinutes.rounded()))m"
@@ -37,6 +43,10 @@ public struct StepDuration: Equatable, Sendable {
         }
 
         let prefix = isApproximate ? "~" : ""
+        if minMinutes > 0 && minMinutes < 1.0 {
+            let secs = max(1, Int((minMinutes * 60.0).rounded()))
+            return "\(prefix)\(secs)s"
+        }
         let total = max(1, Int(minMinutes.rounded()))
         if total < 60 {
             return "\(prefix)\(total)m"
@@ -233,7 +243,7 @@ public struct BakingProcessTimeline: Equatable, Sendable {
             let dash = #"(?:\s*(?:–|—|-|\bto\b)\s*)"#
             let hUnit = #"(?:hours?|hrs?|hr|h)(?![a-zA-Z])"#
             let mUnit = #"(?:minutes?|mins?|min|m)(?![a-zA-Z])"#
-            let anyUnit = #"(?:days?|hours?|hrs?|hr|h|minutes?|mins?|min|m)(?![a-zA-Z])"#
+            let anyUnit = #"(?:days?|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])"#
 
             let combinedHMExplicit = #"(?<ch>\d+)\s*"# + hUnit + #"\s*(?:and\s+)?(?<cm>\d{1,2})\s*"# + mUnit
             let combinedHMCompact = #"(?<ch2>\d+)h(?<cm2>[0-5]\d)(?![\d.,a-zA-Z°%])"#
@@ -488,6 +498,9 @@ public struct BakingProcessTimeline: Equatable, Sendable {
         }
         if u.hasPrefix("m") {
             return value
+        }
+        if u.hasPrefix("s") {
+            return value / 60.0
         }
         return nil
     }

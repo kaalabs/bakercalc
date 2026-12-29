@@ -121,7 +121,7 @@ extension GeminiInteractionsClient {
         let isComplex = ModelRoutingPlan.isComplexRecipe(input: input, solved: solved, context: context)
         let stage1Config = ModelRoutingPlan.recipeAudit(mode: routingMode, isComplexFormula: isComplex)
         let shouldUseCodeExecution = enableCodeExecution ?? (solved.status != .solved)
-        let systemInstruction = RecipeAuditPromptBuilder.buildSystemInstruction()
+        let systemInstruction = RecipeAuditPromptBuilder.buildSystemInstruction(for: input.breadStyle)
         let userPrompt = RecipeAuditPromptBuilder.buildUserPrompt(
             recipeName: recipeName,
             bakerNotes: bakerNotes,
@@ -506,6 +506,7 @@ extension GeminiInteractionsClient {
         estimatedHistoryTokens: Int = 0,
         priorTurns: [BakerChatHistoryTurn] = [],
         routingMode: AIModelRoutingMode = .bestFit,
+        activeBreadStyle: BreadStyleID? = nil,
         apiKey: String,
         onStageUpdate: (@Sendable (String) -> Void)? = nil,
         onModelSelected: (@Sendable (GeminiAuditModel) -> Void)? = nil,
@@ -599,7 +600,7 @@ extension GeminiInteractionsClient {
             ? "Consulting \(stage1Config.model.displayName) with live web search…"
             : "Consulting \(stage1Config.model.displayName)…")
 
-        let systemInstruction = BakerChatPromptBuilder.buildConsultationSystemInstruction()
+        let systemInstruction = BakerChatPromptBuilder.buildConsultationSystemInstruction(activeStyle: activeBreadStyle)
         let cleanedPrevId = previousInteractionId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasValidPrevId = (cleanedPrevId?.isEmpty == false)
         let wantChatThoughts = onThoughtDelta != nil
@@ -2953,6 +2954,7 @@ extension GeminiInteractionsClient {
         userMessage: String,
         bakeLogContext: String,
         liveRecipeContext: String,
+        breadStyle: BreadStyleID = .sourdoughBread,
         inputImages: [InteractionInputImage] = [],
         hasPhotosInSession: Bool? = nil,
         isComplexFormula: Bool = false,
@@ -3064,7 +3066,7 @@ extension GeminiInteractionsClient {
             onStageUpdate?("Coaching with \(stage1Config.model.displayName)…")
         }
 
-        let systemInstruction = BakeCoachingPromptBuilder.buildCoachingSystemInstruction()
+        let systemInstruction = BakeCoachingPromptBuilder.buildCoachingSystemInstruction(for: breadStyle)
         let wantThoughts = onThoughtDelta != nil
         let maxTokens = followUpComplexity == .deepReengineering ? 12_288 : 8_192
 

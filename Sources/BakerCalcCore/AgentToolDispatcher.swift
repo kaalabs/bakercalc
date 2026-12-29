@@ -865,6 +865,7 @@ public struct AgentToolDispatcher: Sendable {
 
     private func handleListRecipes(_ call: AgentFunctionCall) async -> AgentFunctionResult {
         let all = await gateway.allRecipes()
+        let styleFilter = call.arguments["bread_style"]?.trimmedStringValue.flatMap { BreadStyleID.parse($0) }
         let rawQuery = call.arguments["query"]?.trimmedStringValue
         let parsedQuery = rawQuery.map(Self.parseFlourSearchQuery)
         let hasClassificationQuery = parsedQuery.map { !$0.classificationCodes.isEmpty } ?? false
@@ -877,6 +878,7 @@ public struct AgentToolDispatcher: Sendable {
         var notesOnlyMatches: [(recipe: RecipePreset, noteExcerpt: String)] = []
 
         for recipe in all {
+            if let styleFilter, recipe.input.breadStyle != styleFilter { continue }
             guard let parsedQuery, (!parsedQuery.classificationCodes.isEmpty || !parsedQuery.remainingTokens.isEmpty) else {
                 primaryMatches.append((recipe, []))
                 continue
@@ -908,7 +910,7 @@ public struct AgentToolDispatcher: Sendable {
             "has_more": hasMore,
             "recipes": sliced.map { entry -> [String: Any] in
                 var obj: [String: Any] = namesOnly
-                    ? ["id": entry.recipe.id, "name": entry.recipe.name, "subtitle": entry.recipe.subtitle]
+                    ? ["id": entry.recipe.id, "name": entry.recipe.name, "bread_style": entry.recipe.input.breadStyle.rawValue, "subtitle": entry.recipe.subtitle]
                     : Self.encodeRecipeCompact(entry.recipe)
                 if !entry.matchedIn.isEmpty {
                     obj["matched_in"] = entry.matchedIn
@@ -1024,6 +1026,8 @@ public struct AgentToolDispatcher: Sendable {
                 "id": log.id,
                 "recipe_id": log.recipeID,
                 "recipe_name": log.recipeSnapshot.recipeName,
+                "bread_style": log.recipeSnapshot.breadStyle.rawValue,
+                "bread_style_name": log.recipeSnapshot.breadStyle.displayName,
                 "bake_number": log.bakeNumber,
                 "display_title": log.displayTitle,
                 "baked_at": iso.string(from: log.bakedAt),
@@ -1033,7 +1037,8 @@ public struct AgentToolDispatcher: Sendable {
                     "flour_c": log.temperatures.flourTempC,
                     "water_c": log.temperatures.waterTempC,
                     "final_dough_fdt_c": log.temperatures.finalDoughTempC,
-                    "cold_retard_c": log.temperatures.coldRetardTempC
+                    "cold_retard_c": log.temperatures.coldRetardTempC,
+                    "style_metric": log.temperatures.styleMetricValue
                 ],
                 "stages": log.stages.map { stage -> [String: Any] in
                     var s: [String: Any] = ["phase": stage.phase]
@@ -1046,6 +1051,7 @@ public struct AgentToolDispatcher: Sendable {
                 "evaluation": [
                     "overall_rating": log.evaluation.overallRating as Any,
                     "summary": log.evaluation.conciseTagSummary,
+                    "style_facets": log.evaluation.styleFacets,
                     "what_worked_well": log.evaluation.whatWorkedWell,
                     "what_to_improve": log.evaluation.whatToImprove
                 ],
@@ -1061,11 +1067,13 @@ public struct AgentToolDispatcher: Sendable {
         }
 
         let recipeIDFilter = call.arguments["recipe_id"]?.trimmedStringValue
+        let styleFilter = call.arguments["bread_style"]?.trimmedStringValue.flatMap { BreadStyleID.parse($0) }
         let query = call.arguments["query"]?.trimmedStringValue
         let limit = max(1, min(100, call.arguments["limit"]?.intValue ?? 20))
 
         let filtered = all.filter { log in
             if let recipeIDFilter, log.recipeID != recipeIDFilter { return false }
+            if let styleFilter, log.recipeSnapshot.breadStyle != styleFilter { return false }
             if let query {
                 let haystack = [
                     log.recipeSnapshot.recipeName,
@@ -1087,6 +1095,7 @@ public struct AgentToolDispatcher: Sendable {
                 "id": log.id,
                 "recipe_id": log.recipeID,
                 "recipe_name": log.recipeSnapshot.recipeName,
+                "bread_style": log.recipeSnapshot.breadStyle.rawValue,
                 "bake_number": log.bakeNumber,
                 "display_title": log.displayTitle,
                 "baked_at": iso.string(from: log.bakedAt),
@@ -1488,6 +1497,12 @@ public struct AgentToolDispatcher: Sendable {
         var patch = AgentRecipePatch()
         patch.name = args["name"]?.trimmedStringValue
         patch.subtitle = args["subtitle"]?.trimmedStringValue
+        if let rawStyle = args["bread_style"]?.trimmedStringValue {
+            patch.breadStyle = BreadStyleID.parse(rawStyle)
+        }
+        if let rawPref = args["preferment_type"]?.trimmedStringValue {
+            patch.prefermentType = PrefermentType.parse(rawPref)
+        }
         if let rawBasis = args["input_basis"]?.trimmedStringValue?.lowercased() {
             if rawBasis.contains("net") { patch.inputBasis = .netMix }
             else if rawBasis.contains("total") { patch.inputBasis = .totalFormula }
@@ -1505,6 +1520,26 @@ public struct AgentToolDispatcher: Sendable {
         }
         patch.saltGrams = args["salt_grams"]?.doubleValue
         patch.saltPercent = args["salt_percent"]?.doubleValue
+        patch.fatGrams = args["fat_grams"]?.doubleValue
+        patch.fatPercent = args["fat_percent"]?.doubleValue
+        if let rawFat = args["fat_kind"]?.trimmedStringValue {
+            patch.fatKind = FatKind.parse(rawFat)
+        }
+        patch.sweetenerGrams = args["sweetener_grams"]?.doubleValue
+        patch.sweetenerPercent = args["sweetener_percent"]?.doubleValue
+        if let rawSweet = args["sweetener_kind"]?.trimmedStringValue {
+            patch.sweetenerKind = SweetenerKind.parse(rawSweet)
+        }
+        patch.eggGrams = args["egg_grams"]?.doubleValue
+        patch.eggPercent = args["egg_percent"]?.doubleValue
+        if let rawEgg = args["egg_kind"]?.trimmedStringValue {
+            patch.eggKind = EggKind.parse(rawEgg)
+        }
+        patch.dairyGrams = args["dairy_grams"]?.doubleValue
+        patch.dairyPercent = args["dairy_percent"]?.doubleValue
+        if let rawDairy = args["dairy_kind"]?.trimmedStringValue {
+            patch.dairyKind = DairyKind.parse(rawDairy)
+        }
         patch.targetDoughWeight = args["target_dough_weight"]?.doubleValue
         patch.loafCount = args["loaf_count"]?.intValue
 
@@ -1595,15 +1630,23 @@ public struct AgentToolDispatcher: Sendable {
         var obj: [String: Any] = [
             "id": r.id,
             "name": r.name,
+            "bread_style": r.input.breadStyle.rawValue,
+            "bread_style_name": r.input.breadStyle.displayName,
+            "preferment_type": r.input.prefermentType.rawValue,
             "subtitle": r.subtitle,
             "flour_blend": r.metadataDefaults.effectiveFlourDescription
         ]
         if let loaves = r.loafCount { obj["loaf_count"] = loaves }
         if let tf = solved.totalFlour?.value { obj["total_flour_g"] = round1(tf) }
         if let h = solved.trueHydrationPercent?.value { obj["hydration_percent"] = round1(h) }
+        if let eff = solved.effectiveLiquidHydrationPercent { obj["effective_liquid_hydration_percent"] = round1(eff) }
         if let l = solved.levainPercent?.value { obj["levain_percent"] = round1(l) }
         if let y = solved.yeastPercent?.value { obj["yeast_percent"] = round2(y) }
         if let s = solved.saltPercent?.value { obj["salt_percent"] = round2(s) }
+        if let f = solved.fatPercent?.value, f > 0.0001 { obj["fat_percent"] = round1(f) }
+        if let sw = solved.sweetenerPercent?.value, sw > 0.0001 { obj["sweetener_percent"] = round1(sw) }
+        if let e = solved.eggPercent?.value, e > 0.0001 { obj["egg_percent"] = round1(e) }
+        if let d = solved.dairyPercent?.value, d > 0.0001 { obj["dairy_percent"] = round1(d) }
         return obj
     }
 
@@ -1635,6 +1678,9 @@ public struct AgentToolDispatcher: Sendable {
     private static func encodeWorkspace(_ ws: ActiveWorkspaceState) -> [String: Any] {
         var obj: [String: Any] = [
             "recipe_name": ws.recipeName,
+            "bread_style": ws.input.breadStyle.rawValue,
+            "bread_style_name": ws.input.breadStyle.displayName,
+            "preferment_type": ws.input.prefermentType.rawValue,
             "baker_notes": ws.bakerNotes,
             "input_basis": ws.input.inputBasis.rawValue,
             "yeast_type": ws.input.yeastType.rawValue,
@@ -1668,12 +1714,15 @@ public struct AgentToolDispatcher: Sendable {
     private static func encodeSolved(_ s: SolvedRecipe) -> [String: Any] {
         var obj: [String: Any] = [
             "status": solveStatusString(s.status),
+            "bread_style": s.breadStyle.rawValue,
+            "preferment_type": s.prefermentType.rawValue,
             "yeast_type": s.yeastType.rawValue,
             "levain_hydration": s.levainHydration
         ]
         if let v = s.totalFlour?.value { obj["total_flour_g"] = round1(v) }
         if let v = s.totalWater?.value { obj["total_water_g"] = round1(v) }
         if let v = s.trueHydrationPercent?.value { obj["true_hydration_percent"] = round1(v) }
+        if let v = s.effectiveLiquidHydrationPercent { obj["effective_liquid_hydration_percent"] = round1(v) }
         if let v = s.netFlour?.value { obj["net_flour_g"] = round1(v) }
         if let v = s.netWater?.value { obj["net_water_g"] = round1(v) }
         if let v = s.mixHydrationPercent { obj["mix_hydration_percent"] = round1(v) }
@@ -1684,6 +1733,34 @@ public struct AgentToolDispatcher: Sendable {
         if let v = s.yeastPercent?.value { obj["yeast_percent"] = round2(v) }
         if let v = s.saltGrams?.value { obj["salt_g"] = round1(v) }
         if let v = s.saltPercent?.value { obj["salt_percent"] = round2(v) }
+        if let v = s.fatGrams?.value, v > 0.0001 {
+            obj["fat_g"] = round1(v)
+            obj["fat_kind"] = s.fatKind.rawValue
+        }
+        if let v = s.fatPercent?.value, v > 0.0001 { obj["fat_percent"] = round1(v) }
+        if let v = s.sweetenerGrams?.value, v > 0.0001 {
+            obj["sweetener_g"] = round1(v)
+            obj["sweetener_kind"] = s.sweetenerKind.rawValue
+        }
+        if let v = s.sweetenerPercent?.value, v > 0.0001 { obj["sweetener_percent"] = round1(v) }
+        if let v = s.eggGrams?.value, v > 0.0001 {
+            obj["egg_g"] = round1(v)
+            obj["egg_kind"] = s.eggKind.rawValue
+        }
+        if let v = s.eggPercent?.value, v > 0.0001 { obj["egg_percent"] = round1(v) }
+        if let v = s.dairyGrams?.value, v > 0.0001 {
+            obj["dairy_g"] = round1(v)
+            obj["dairy_kind"] = s.dairyKind.rawValue
+        }
+        if let v = s.dairyPercent?.value, v > 0.0001 { obj["dairy_percent"] = round1(v) }
+        if let scald = s.scaldBreakdown {
+            obj["scald_or_soaker"] = [
+                "kind": scald.kind.rawValue,
+                "dry_g": round1(scald.dryGrams),
+                "liquid_g": round1(scald.liquidGrams),
+                "total_g": round1(scald.totalGrams)
+            ]
+        }
         if let v = s.totalDoughWeight?.value { obj["total_dough_weight_g"] = round1(v) }
         if !s.issues.isEmpty {
             obj["issues"] = s.issues.map { ["severity": "\($0.severity)", "title": $0.title, "detail": $0.detail] }

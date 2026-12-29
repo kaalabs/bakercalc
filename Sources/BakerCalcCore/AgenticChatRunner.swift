@@ -80,6 +80,7 @@ public final class AgenticChatRunner: Sendable {
         estimatedHistoryTokens: Int = 0,
         priorTurns: [BakerChatHistoryTurn] = [],
         routingMode: AIModelRoutingMode = .bestFit,
+        activeBreadStyle: BreadStyleID? = nil,
         apiKey: String,
         callbacks: AgentTurnCallbacks = AgentTurnCallbacks()
     ) async throws -> AgentChatTurnResult {
@@ -125,7 +126,8 @@ public final class AgenticChatRunner: Sendable {
         let systemInstruction = BakerChatPromptBuilder.buildAgenticSystemInstruction(
             enableWebAccess: dispatcher.enableWebAccess && toolScope == .full,
             enableMemory: dispatcher.enableMemory && toolScope != .activeRecipeDirect,
-            includeActiveRecipeContext: hasRecipeContext
+            includeActiveRecipeContext: hasRecipeContext,
+            activeStyle: hasRecipeContext ? activeBreadStyle : nil
         )
         let tools = AgentToolCatalog.buildInteractionsTools(
             enableWebAccess: dispatcher.enableWebAccess,

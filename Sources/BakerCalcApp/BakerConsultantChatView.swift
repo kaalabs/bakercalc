@@ -139,6 +139,17 @@ struct BakerConsultantChatView: View {
                                 .help("Synced with active recipe")
                         }
 
+                        HStack(spacing: 4) {
+                            Image(systemName: recipeVM.activeTemplate.systemImage)
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(recipeVM.activeTemplate.shortName)
+                                .font(.system(size: 10, weight: .semibold))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.chatAmber.opacity(0.14), in: Capsule())
+                        .foregroundStyle(Color.chatAmber)
+
                         Text(displayTitle)
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -361,36 +372,7 @@ struct BakerConsultantChatView: View {
     }
 
     private var contextualStarterPrompts: [String] {
-        let solved = recipeVM.solved
-        if solved.hasLevain && !solved.hasYeast {
-            return [
-                "Search my Flour DB for a stronger blend and adapt this recipe for a 19°C kitchen",
-                "Look up Molino Quaglia Petra 3 specs online and add it to my Flour DB",
-                "Log my latest bake result so you remember what to adjust next time",
-                "Compare this formula with my other saved recipes and suggest improvements"
-            ]
-        } else if solved.hasLevain && solved.hasYeast {
-            return [
-                "Convert this hybrid formula into a 100% sourdough and save it as a new recipe",
-                "What water temperature and target FDT should I use for this mix?",
-                "Check my Flour DB for high-W bread flours that fit an overnight cold retard",
-                "Log my latest bake result and oven notes into persistent memory"
-            ]
-        } else if solved.hasYeast {
-            return [
-                "Adapt this straight dough for an overnight cold retard and save it as a new recipe",
-                "Search the web for a traditional French T65 flour and add it to my Flour DB",
-                "Refine my Baker's Notes into crisp step-by-step bench phases",
-                "Log my latest bake feedback so you remember for future bakes"
-            ]
-        } else {
-            return [
-                "Build a 75% hydration country sourdough using flours from my Flour DB and save it",
-                "Search my Flour DB for strong artisan bread flours (W 280+) and compare them",
-                "Crawl a mill's webpage to import its bread flours into my Flour DB",
-                "Remember my kitchen setup and baking preferences for future sessions"
-            ]
-        }
+        BreadStyleAIProfileRegistry.profile(for: recipeVM.breadStyle).chatStarterPrompts
     }
 
     // MARK: - Chat Message Rows

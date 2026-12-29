@@ -936,11 +936,13 @@ public final class RecipeAuditViewModel {
             isStreaming: true
         ))
 
+        let activeBreadStyleForTurn: BreadStyleID? = excludeActiveRecipeInChat ? nil : recipeVM.breadStyle
         let useMemoryForTurn = effectiveChatMemoryEnabled
         let memoryBrief: String? = useMemoryForTurn
             ? memoryStore.buildPromptMemoryBrief(
                 activeRecipeID: excludeActiveRecipeInChat ? nil : recipeVM.activeRecipeID,
                 activeFlourIDs: excludeActiveRecipeInChat ? [] : recipeVM.bakingContext.flourBlend.map(\.flourID),
+                activeBreadStyle: activeBreadStyleForTurn,
                 in: memories
             )
             : nil
@@ -1057,6 +1059,7 @@ public final class RecipeAuditViewModel {
                     estimatedHistoryTokens: currentHistoryTokens,
                     priorTurns: priorTurns,
                     routingMode: mode,
+                    activeBreadStyle: activeBreadStyleForTurn,
                     apiKey: apiKey,
                     callbacks: callbacks
                 )
@@ -1230,7 +1233,10 @@ public final class RecipeAuditViewModel {
                 category: isPositive ? .bakerPreference : .bakeFeedback,
                 title: String(trimmedNote.prefix(70)),
                 content: trimmedNote,
-                tags: [isPositive ? "positive-feedback" : "correction"],
+                tags: [
+                    isPositive ? "positive-feedback" : "correction",
+                    "style:\(recipeVM.breadStyle.rawValue)"
+                ],
                 linkedRecipeIDs: linkedRecipes,
                 linkedFlourIDs: linkedFlours,
                 importance: 4,
@@ -1548,6 +1554,7 @@ public final class RecipeAuditViewModel {
             ? memoryStore.buildPromptMemoryBrief(
                 activeRecipeID: log.recipeID,
                 activeFlourIDs: recipeVM.bakingContext.flourBlend.map(\.flourID),
+                activeBreadStyle: log.recipeSnapshot.breadStyle,
                 in: memories
             )
             : nil
@@ -1622,6 +1629,7 @@ public final class RecipeAuditViewModel {
                     userMessage: userPrompt,
                     bakeLogContext: bakeLogContext,
                     liveRecipeContext: liveRecipeContext,
+                    breadStyle: log.recipeSnapshot.breadStyle,
                     inputImages: inputImages,
                     hasPhotosInSession: hasPhotos,
                     isComplexFormula: isComplex,
@@ -1972,7 +1980,7 @@ public final class RecipeAuditViewModel {
                     category: .recipeLearning,
                     title: "\(outcome.targetRecipeName) — \(log.displayTitle) Coaching Tweaks",
                     content: "After \(log.displayTitle)\(evalNote), agreed next-bake adjustments: \(outcome.summaryLines.joined(separator: "; ")).",
-                    tags: ["bake-coaching", "next-bake-plan"],
+                    tags: ["bake-coaching", "next-bake-plan", "style:\(log.recipeSnapshot.breadStyle.rawValue)"],
                     linkedRecipeIDs: Array(Set([log.recipeID, outcome.targetRecipeID])),
                     linkedFlourIDs: recipeVM.bakingContext.flourBlend.map(\.flourID),
                     importance: 4,
@@ -2010,12 +2018,31 @@ public final class RecipeAuditViewModel {
             yeastGrams: RecipeViewModel.parseNumber(snap.yeastGramsText),
             yeastPercent: RecipeViewModel.parseNumber(snap.yeastPercentText),
             yeastType: snap.yeastType,
-            levainGrams: RecipeViewModel.parseNumber(snap.levainGramsText),
-            levainPercent: RecipeViewModel.parseNumber(snap.levainPercentText),
-            levainHydration: RecipeViewModel.parseNumber(snap.levainHydrationText) ?? 100.0,
+            levainGrams: snap.prefermentType == .straightDough ? nil : RecipeViewModel.parseNumber(snap.levainGramsText),
+            levainPercent: snap.prefermentType == .straightDough ? nil : RecipeViewModel.parseNumber(snap.levainPercentText),
+            levainHydration: RecipeViewModel.parseNumber(snap.levainHydrationText) ?? snap.prefermentType.defaultHydration,
             saltGrams: RecipeViewModel.parseNumber(snap.saltGramsText),
             saltPercent: RecipeViewModel.parseNumber(snap.saltPercentText),
-            targetDoughWeight: RecipeViewModel.parseNumber(snap.targetDoughWeightText)
+            targetDoughWeight: RecipeViewModel.parseNumber(snap.targetDoughWeightText),
+            breadStyle: snap.breadStyle,
+            prefermentType: snap.prefermentType,
+            prefermentYeastPercent: RecipeViewModel.parseNumber(snap.prefermentYeastPercentText),
+            fatGrams: RecipeViewModel.parseNumber(snap.fatGramsText),
+            fatPercent: RecipeViewModel.parseNumber(snap.fatPercentText),
+            fatKind: snap.fatKind,
+            sweetenerGrams: RecipeViewModel.parseNumber(snap.sweetenerGramsText),
+            sweetenerPercent: RecipeViewModel.parseNumber(snap.sweetenerPercentText),
+            sweetenerKind: snap.sweetenerKind,
+            eggGrams: RecipeViewModel.parseNumber(snap.eggGramsText),
+            eggPercent: RecipeViewModel.parseNumber(snap.eggPercentText),
+            eggKind: snap.eggKind,
+            dairyGrams: RecipeViewModel.parseNumber(snap.dairyGramsText),
+            dairyPercent: RecipeViewModel.parseNumber(snap.dairyPercentText),
+            dairyKind: snap.dairyKind,
+            scaldOrSoaker: snap.scaldOrSoaker,
+            inclusions: snap.inclusions,
+            finishingItems: snap.finishingItems,
+            geometrySpec: snap.geometrySpec
         )
     }
 

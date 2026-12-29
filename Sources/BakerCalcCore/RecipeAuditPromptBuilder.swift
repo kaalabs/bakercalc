@@ -63,10 +63,12 @@ public enum RecipeAuditPromptBuilder {
     You are the same expert artisan baker continuing this recipe audit. Answer directly and concisely (~150–250 words unless a full schedule rewrite is requested) in metric units (g, °C), showing recalculated grams for formula changes. Format any revised baking schedules as numbered formal baking phases (`1. Autolyse:`, `2. Mix:`, etc.). Skip filler.
     """
 
-    /// Loads the base system prompt from the app bundle's `prompts/system-prompt.md` if present,
-    /// falling back to the compiled-in canonical copy, strips the redundant Markdown `### Output Structure`
-    /// section (superseded by JSON Schema), and appends BakerCalc integration rules.
-    public static func buildSystemInstruction(bundle: Bundle = .main) -> String {
+    /// Builds the system instruction tailored to the active `BreadStyleID` template,
+    /// combining `prompts/system-prompt.md` (when present) with the active style's physics, benchmarks, and rules.
+    public static func buildSystemInstruction(
+        for breadStyle: BreadStyleID = .sourdoughBread,
+        bundle: Bundle = .main
+    ) -> String {
         let rawPrompt: String
         if let url = bundle.url(forResource: "system-prompt", withExtension: "md", subdirectory: "prompts"),
            let loaded = try? String(contentsOf: url, encoding: .utf8),
@@ -76,7 +78,17 @@ public enum RecipeAuditPromptBuilder {
             rawPrompt = defaultBaseSystemPrompt
         }
         let trimmedBase = stripMarkdownOutputStructure(from: rawPrompt)
-        return trimmedBase + "\n" + structuredOutputAddendum
+        let styleTemplate = BreadStyleRegistry.template(for: breadStyle)
+        let aiProfile = BreadStyleAIProfileRegistry.profile(for: breadStyle)
+        let styleDirective = """
+
+        ### Active Bread-Style Template: \(styleTemplate.displayName) (`\(breadStyle.rawValue)`)
+        - **Authoritative Benchmarks for This Style:** \(aiProfile.authoritativeBenchmarks). Compare the recipe against these style-appropriate authorities (do NOT apply unrelated bread-style rules).
+        - **Style-Specific Analytical Focus:** \(aiProfile.auditFocusDirective)
+        - **Extended Formula & Dual-Hydration Rules:** When dairy, eggs, butter, or liquid sweeteners are present, verify BOTH Pure Water Hydration % and **Effective Liquid Hydration %** (`water + 0.87*milk + 0.85*yogurt + 0.75*eggs + 0.50*yolks + 0.16*butter + 0.18*honey/malt`). Account for Tangzhong/Yudane/Flour Scald deductions from Net Flour & Net Water, external Seed Soakers, Folded-In Inclusions, and Pan/Ball Geometry (`g/cm²` or `g/cm³`) when provided.
+        - **Formula Patch Keys:** `formula_patch` may include `water_percent`, `levain_percent`, `levain_hydration`, `preferment_type`, `salt_percent`, `yeast_percent`, `fat_percent`, `sweetener_percent`, `egg_percent`, and `dairy_percent` (ONLY changed keys).
+        """
+        return trimmedBase + styleDirective + "\n" + structuredOutputAddendum
     }
 
     private static func stripMarkdownOutputStructure(from prompt: String) -> String {
@@ -101,31 +113,46 @@ public enum RecipeAuditPromptBuilder {
         solved: SolvedRecipe,
         context: BakingContext
     ) -> String {
+        let styleTemplate = BreadStyleRegistry.template(for: input.breadStyle)
         let title = recipeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "Untitled Artisan Bread Formula"
+            ? "Untitled \(styleTemplate.displayName)"
             : recipeName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let doughTypeDescription: String = {
+            let leavening: String
             if solved.hasLevain && solved.hasYeast {
-                return "Hybrid sourdough + commercial yeast dough"
+                if solved.prefermentType == .sourdoughLevain {
+                    leavening = "Hybrid sourdough + commercial yeast dough"
+                } else {
+                    leavening = "Hybrid \(solved.prefermentType.shortName.lowercased()) + commercial yeast dough"
+                }
             } else if solved.hasLevain {
-                return "Naturally leavened sourdough bread"
+                leavening = "\(solved.prefermentType.displayName)-leavened"
             } else if solved.hasYeast {
-                return "Straight commercial-yeast artisan bread"
+                leavening = "Straight commercial-yeast"
             } else {
-                return "Unleavened / unspecified leavening formula"
+                leavening = "Unleavened / unspecified leavening"
             }
+            return "\(styleTemplate.displayName) — \(leavening)"
         }()
 
         // Target batch line
         let targetBatchLine: String = {
             if let total = solved.totalDoughWeight?.value {
-                if let count = loafCount, count > 0 {
+                var base: String
+                if let geom = input.geometrySpec,
+                   let geomSummary = BatchGeometryCalculator.summaryLabel(for: geom, unitSingular: styleTemplate.unitLabelSingular, unitPlural: styleTemplate.unitLabelPlural) {
+                    base = "\(geomSummary) (Base Dough: \(fmtG(total)), Mass %: \(solved.totalMassPercent.map { fmtPct($0) } ?? "—"))"
+                } else if let count = loafCount, count > 0 {
                     let each = total / Double(count)
-                    return "\(count) × \(fmtG(each)) (Total Dough Weight: \(fmtG(total)), Total Mass %: \(solved.totalMassPercent.map { fmtPct($0) } ?? "—"))"
+                    base = "\(count) × \(fmtG(each)) \(styleTemplate.unitLabel(for: count)) (Total Dough: \(fmtG(total)), Total Mass %: \(solved.totalMassPercent.map { fmtPct($0) } ?? "—"))"
                 } else {
-                    return "1 batch, Total Dough Weight: \(fmtG(total)) (Loaf count not specified; Total Mass %: \(solved.totalMassPercent.map { fmtPct($0) } ?? "—"))"
+                    base = "1 batch, Total Dough Weight: \(fmtG(total)) (Total Mass %: \(solved.totalMassPercent.map { fmtPct($0) } ?? "—"))"
                 }
+                if let batchWithIncl = solved.totalBatchWeightWithInclusions, batchWithIncl > total + 0.5 {
+                    base += " | Total w/ Mix-Ins/Soaker: \(fmtG(batchWithIncl))"
+                }
+                return base
             } else {
                 return "Weight anchor not specified (percentages only)"
             }
@@ -170,6 +197,9 @@ public enum RecipeAuditPromptBuilder {
             if let th = solved.trueHydrationPercent?.value {
                 parts.append("True Hydration: \(fmtPct(th))")
             }
+            if solved.hasLiquidBearingEnrichments, let eff = solved.effectiveLiquidHydrationPercent {
+                parts.append("Effective Liquid Hydration (incl. dairy/eggs/butter): \(fmtPct(eff))")
+            }
             if let nw = solved.netWater?.value, solved.hasLevain {
                 parts.append("Net Bowl Water: \(fmtG(nw))")
             }
@@ -185,7 +215,7 @@ public enum RecipeAuditPromptBuilder {
             return parts.joined(separator: " | ")
         }()
 
-        // Levain line (omit when 0)
+        // Preferment / Levain line (omit when 0)
         let levainLine: String? = {
             if let lb = solved.levainBreakdown {
                 var parts: [String] = [
@@ -193,13 +223,16 @@ public enum RecipeAuditPromptBuilder {
                     "Contains \(fmtG(lb.flourGrams)) flour + \(fmtG(lb.waterGrams)) water",
                     "PFF: \(fmtPct(lb.prefermentedFlourPercent))"
                 ]
+                if let py = solved.prefermentYeastGrams {
+                    parts.append("Preferment Yeast: \(fmtMicroG(py))")
+                }
                 let state = context.levainState.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !state.isEmpty {
                     parts.append("State: \(state)")
                 } else {
-                    unspecifiedFields.append("Levain State")
+                    unspecifiedFields.append("\(solved.prefermentType.shortName) State")
                 }
-                return "- **Levain:** " + parts.joined(separator: " | ")
+                return "- **\(solved.prefermentType.displayName):** " + parts.joined(separator: " | ")
             }
             return nil
         }()
@@ -226,9 +259,10 @@ public enum RecipeAuditPromptBuilder {
         let notesClean = bakerNotes.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var formulaLines: [String] = [
-            "Audit and optimize this artisan bread recipe (\(doughTypeDescription)) against professional benchmarks.",
+            "Audit and optimize this \(styleTemplate.displayName) recipe (\(doughTypeDescription)) against \(BreadStyleAIProfileRegistry.profile(for: input.breadStyle).authoritativeBenchmarks) benchmarks.",
             "",
             "### 1. Formula & Process",
+            "- **Active Bread Style Template:** \(styleTemplate.displayName) (`\(input.breadStyle.rawValue)`)",
             "- **Recipe Name:** \(title)",
             "- **Input Basis:** \(input.inputBasis.rawValue)",
             "- **Target Batch:** \(targetBatchLine)",
@@ -236,8 +270,37 @@ public enum RecipeAuditPromptBuilder {
             "- **Water:** \(waterDetails)"
         ]
         if let levainLine { formulaLines.append(levainLine) }
-        if let yeastLine { formulaLines.append(yeastLine) }
+        if let scald = solved.scaldBreakdown {
+            formulaLines.append("- **\(scald.label) (\(scald.kind.displayName)):** \(fmtG(scald.dryGrams)) dry (\(fmtPct(scald.dryPercentOfTotalFlour))) + \(fmtG(scald.liquidGrams)) water = \(fmtG(scald.totalGrams)) (\(scald.isSubtractedFromNetMix ? "subtracted from net mix" : "external grain soaker"))")
+        }
+        if let yg = solved.yeastGrams?.value, yg > 0.0001 {
+            if let yeastLine { formulaLines.append(yeastLine) }
+        }
         formulaLines.append("- **Salt:** \(saltDetails)")
+        if let fg = solved.fatGrams?.value, fg > 0.0001 {
+            let fp = solved.fatPercent.map { fmtPct($0.value) } ?? "—"
+            formulaLines.append("- **\(solved.fatKind.displayName):** \(fmtG(fg)) (\(fp))")
+        }
+        if let swg = solved.sweetenerGrams?.value, swg > 0.0001 {
+            let swp = solved.sweetenerPercent.map { solved.sweetenerKind.isMicroIngredient ? fmtMicroPct($0.value) : fmtPct($0.value) } ?? "—"
+            formulaLines.append("- **\(solved.sweetenerKind.displayName):** \(fmtG(swg)) (\(swp))")
+        }
+        if let eg = solved.eggGrams?.value, eg > 0.0001 {
+            let ep = solved.eggPercent.map { fmtPct($0.value) } ?? "—"
+            formulaLines.append("- **\(solved.eggKind.displayName):** \(fmtG(eg)) (\(ep))")
+        }
+        if let dg = solved.dairyGrams?.value, dg > 0.0001 {
+            let dp = solved.dairyPercent.map { fmtPct($0.value) } ?? "—"
+            formulaLines.append("- **\(solved.dairyKind.displayName):** \(fmtG(dg)) (\(dp))")
+        }
+        if solved.hasInclusions {
+            let inclText = solved.solvedInclusions.map { "\($0.name): \(fmtG($0.grams)) (\(fmtPct($0.percent)))" }.joined(separator: "; ")
+            formulaLines.append("- **Dough Inclusions:** \(inclText)")
+        }
+        if solved.hasFinishingItems {
+            let finText = solved.finishingItems.map { "\($0.name): \($0.amountDescription)" }.joined(separator: "; ")
+            formulaLines.append("- **Finishing / Brine / Bath / Toppings:** \(finText)")
+        }
         if !notesClean.isEmpty {
             formulaLines.append("- **Current Method / Baker's Notes:** \(notesClean)")
         } else {

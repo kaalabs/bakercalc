@@ -34,20 +34,39 @@ public struct ActiveWorkspaceState: Equatable, Sendable {
 
 /// Patch object decoded from agent recipe/workspace mutation tool arguments.
 public struct AgentRecipePatch: Sendable {
+    public var breadStyle: BreadStyleID?
     public var name: String?
     public var subtitle: String?
     public var inputBasis: InputBasis?
+    public var prefermentType: PrefermentType?
     public var flourGrams: Double?
     public var waterGrams: Double?
     public var waterPercent: Double?
     public var levainGrams: Double?
     public var levainPercent: Double?
     public var levainHydration: Double?
+    public var prefermentYeastPercent: Double?
     public var yeastGrams: Double?
     public var yeastPercent: Double?
     public var yeastType: YeastType?
     public var saltGrams: Double?
     public var saltPercent: Double?
+    public var fatGrams: Double?
+    public var fatPercent: Double?
+    public var fatKind: FatKind?
+    public var sweetenerGrams: Double?
+    public var sweetenerPercent: Double?
+    public var sweetenerKind: SweetenerKind?
+    public var eggGrams: Double?
+    public var eggPercent: Double?
+    public var eggKind: EggKind?
+    public var dairyGrams: Double?
+    public var dairyPercent: Double?
+    public var dairyKind: DairyKind?
+    public var scaldOrSoaker: ScaldOrSoakerInput?
+    public var inclusions: [DoughInclusionItem]?
+    public var finishingItems: [FinishingSpecItem]?
+    public var geometrySpec: BatchGeometrySpec?
     public var targetDoughWeight: Double?
     public var loafCount: Int?
     public var flourBlendSpecs: [(flourID: String, percentage: Double)]?
@@ -250,7 +269,16 @@ public enum AgentPatchApplier {
     }
 
     public static func applyInputPatch(_ patch: AgentRecipePatch, to input: inout RecipeInput) {
+        if let style = patch.breadStyle { input.breadStyle = style }
         if let basis = patch.inputBasis { input.inputBasis = basis }
+        if let prefType = patch.prefermentType {
+            input.prefermentType = prefType
+            if prefType == .straightDough {
+                input.levainGrams = nil
+                input.levainPercent = nil
+                input.prefermentYeastPercent = nil
+            }
+        }
         if let fg = patch.flourGrams {
             input.flourGrams = fg > 0 ? fg : nil
             if fg > 0 { input.targetDoughWeight = nil }
@@ -270,13 +298,22 @@ public enum AgentPatchApplier {
         if let lp = patch.levainPercent {
             input.levainPercent = lp > 0.0001 ? lp : nil
             if patch.levainGrams == nil { input.levainGrams = nil }
+            if lp > 0.0001 && input.prefermentType == .straightDough {
+                input.prefermentType = input.breadStyle == .ryeAndWholeGrain ? .ryeSauerteig : .sourdoughLevain
+            }
         }
         if let lg = patch.levainGrams {
             input.levainGrams = lg > 0.0001 ? lg : nil
             if lg > 0.0001 && patch.levainPercent == nil { input.levainPercent = nil }
+            if lg > 0.0001 && input.prefermentType == .straightDough {
+                input.prefermentType = input.breadStyle == .ryeAndWholeGrain ? .ryeSauerteig : .sourdoughLevain
+            }
         }
         if let lh = patch.levainHydration, lh > 0 {
             input.levainHydration = lh
+        }
+        if let pyp = patch.prefermentYeastPercent {
+            input.prefermentYeastPercent = pyp > 0.0001 ? pyp : nil
         }
         if let yt = patch.yeastType {
             input.yeastType = yt
@@ -297,6 +334,46 @@ public enum AgentPatchApplier {
             input.saltGrams = sg > 0.0001 ? sg : nil
             if sg > 0.0001 && patch.saltPercent == nil { input.saltPercent = nil }
         }
+        if let fk = patch.fatKind { input.fatKind = fk }
+        if let fp = patch.fatPercent {
+            input.fatPercent = fp > 0.0001 ? fp : nil
+            if patch.fatGrams == nil { input.fatGrams = nil }
+        }
+        if let fg = patch.fatGrams {
+            input.fatGrams = fg > 0.0001 ? fg : nil
+            if fg > 0.0001 && patch.fatPercent == nil { input.fatPercent = nil }
+        }
+        if let sk = patch.sweetenerKind { input.sweetenerKind = sk }
+        if let swp = patch.sweetenerPercent {
+            input.sweetenerPercent = swp > 0.0001 ? swp : nil
+            if patch.sweetenerGrams == nil { input.sweetenerGrams = nil }
+        }
+        if let swg = patch.sweetenerGrams {
+            input.sweetenerGrams = swg > 0.0001 ? swg : nil
+            if swg > 0.0001 && patch.sweetenerPercent == nil { input.sweetenerPercent = nil }
+        }
+        if let ek = patch.eggKind { input.eggKind = ek }
+        if let ep = patch.eggPercent {
+            input.eggPercent = ep > 0.0001 ? ep : nil
+            if patch.eggGrams == nil { input.eggGrams = nil }
+        }
+        if let eg = patch.eggGrams {
+            input.eggGrams = eg > 0.0001 ? eg : nil
+            if eg > 0.0001 && patch.eggPercent == nil { input.eggPercent = nil }
+        }
+        if let dk = patch.dairyKind { input.dairyKind = dk }
+        if let dp = patch.dairyPercent {
+            input.dairyPercent = dp > 0.0001 ? dp : nil
+            if patch.dairyGrams == nil { input.dairyGrams = nil }
+        }
+        if let dg = patch.dairyGrams {
+            input.dairyGrams = dg > 0.0001 ? dg : nil
+            if dg > 0.0001 && patch.dairyPercent == nil { input.dairyPercent = nil }
+        }
+        if let scald = patch.scaldOrSoaker { input.scaldOrSoaker = scald }
+        if let incl = patch.inclusions { input.inclusions = incl }
+        if let fin = patch.finishingItems { input.finishingItems = fin }
+        if let geom = patch.geometrySpec { input.geometrySpec = geom }
     }
 
     public static func applyMetadataPatch(

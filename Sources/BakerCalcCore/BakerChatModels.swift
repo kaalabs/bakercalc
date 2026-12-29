@@ -36,45 +36,85 @@ public struct ChangeDiffItem: Identifiable, Equatable, Sendable {
 
 /// Concrete numeric / batch alterations to the BakerCalc formula.
 public struct RecipeFormulaChange: Codable, Equatable, Sendable {
+    public let breadStyle: BreadStyleID?
     public let waterPercent: Double?
     public let levainPercent: Double?
     public let levainHydration: Double?
+    public let prefermentType: PrefermentType?
     public let saltPercent: Double?
     public let yeastPercent: Double?
     public let yeastType: YeastType?
+    public let fatPercent: Double?
+    public let fatKind: FatKind?
+    public let sweetenerPercent: Double?
+    public let sweetenerKind: SweetenerKind?
+    public let eggPercent: Double?
+    public let eggKind: EggKind?
+    public let dairyPercent: Double?
+    public let dairyKind: DairyKind?
     public let flourGrams: Double?
     public let targetDoughWeight: Double?
     public let loafCount: Int?
 
     public init(
+        breadStyle: BreadStyleID? = nil,
         waterPercent: Double? = nil,
         levainPercent: Double? = nil,
         levainHydration: Double? = nil,
+        prefermentType: PrefermentType? = nil,
         saltPercent: Double? = nil,
         yeastPercent: Double? = nil,
         yeastType: YeastType? = nil,
+        fatPercent: Double? = nil,
+        fatKind: FatKind? = nil,
+        sweetenerPercent: Double? = nil,
+        sweetenerKind: SweetenerKind? = nil,
+        eggPercent: Double? = nil,
+        eggKind: EggKind? = nil,
+        dairyPercent: Double? = nil,
+        dairyKind: DairyKind? = nil,
         flourGrams: Double? = nil,
         targetDoughWeight: Double? = nil,
         loafCount: Int? = nil
     ) {
+        self.breadStyle = breadStyle
         self.waterPercent = waterPercent
         self.levainPercent = levainPercent
         self.levainHydration = levainHydration
+        self.prefermentType = prefermentType
         self.saltPercent = saltPercent
         self.yeastPercent = yeastPercent
         self.yeastType = yeastType
+        self.fatPercent = fatPercent
+        self.fatKind = fatKind
+        self.sweetenerPercent = sweetenerPercent
+        self.sweetenerKind = sweetenerKind
+        self.eggPercent = eggPercent
+        self.eggKind = eggKind
+        self.dairyPercent = dairyPercent
+        self.dairyKind = dairyKind
         self.flourGrams = flourGrams
         self.targetDoughWeight = targetDoughWeight
         self.loafCount = loafCount
     }
 
     public var hasChanges: Bool {
+        breadStyle != nil ||
         waterPercent != nil ||
         levainPercent != nil ||
         levainHydration != nil ||
+        prefermentType != nil ||
         saltPercent != nil ||
         yeastPercent != nil ||
         yeastType != nil ||
+        fatPercent != nil ||
+        fatKind != nil ||
+        sweetenerPercent != nil ||
+        sweetenerKind != nil ||
+        eggPercent != nil ||
+        eggKind != nil ||
+        dairyPercent != nil ||
+        dairyKind != nil ||
         flourGrams != nil ||
         targetDoughWeight != nil ||
         loafCount != nil
@@ -86,8 +126,13 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
             waterPercent: waterPercent,
             levainPercent: levainPercent,
             levainHydration: levainHydration,
+            prefermentType: prefermentType,
             saltPercent: saltPercent,
-            yeastPercent: yeastPercent
+            yeastPercent: yeastPercent,
+            fatPercent: fatPercent,
+            sweetenerPercent: sweetenerPercent,
+            eggPercent: eggPercent,
+            dairyPercent: dairyPercent
         )
     }
 
@@ -98,6 +143,16 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
         currentLoafCount: Int?
     ) -> [ChangeDiffItem] {
         var items: [ChangeDiffItem] = []
+
+        if let style = breadStyle, style != currentInput.breadStyle {
+            items.append(ChangeDiffItem(
+                id: "formula-bread-style",
+                label: "Bread Style",
+                before: currentInput.breadStyle.displayName,
+                after: style.displayName,
+                category: .formula
+            ))
+        }
 
         if let flour = flourGrams, flour > 0 {
             let before = (currentSolved.totalFlour?.value ?? currentInput.flourGrams).map {
@@ -138,13 +193,23 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
             ))
         }
 
+        if let prefType = prefermentType, prefType != currentInput.prefermentType {
+            items.append(ChangeDiffItem(
+                id: "formula-preferment-type",
+                label: "Preferment",
+                before: currentInput.prefermentType.shortName,
+                after: prefType.shortName,
+                category: .formula
+            ))
+        }
+
         if let levain = levainPercent {
             let before = (currentSolved.levainPercent?.value ?? currentInput.levainPercent).map {
                 WeightRoundingMode.formatPercent($0)
             }
             items.append(ChangeDiffItem(
                 id: "formula-levain",
-                label: "Levain",
+                label: (prefermentType ?? currentInput.prefermentType).shortName,
                 before: before,
                 after: WeightRoundingMode.formatPercent(levain),
                 category: .formula
@@ -155,7 +220,7 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
             let before = WeightRoundingMode.formatPercent(currentInput.levainHydration)
             items.append(ChangeDiffItem(
                 id: "formula-levain-hydr",
-                label: "Levain Hydr.",
+                label: "Pref. Hydr.",
                 before: before,
                 after: WeightRoundingMode.formatPercent(levainHydr),
                 category: .formula
@@ -198,10 +263,67 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
             ))
         }
 
+        if let fat = fatPercent {
+            let label = (fatKind ?? currentInput.fatKind).shortName
+            let before = (currentSolved.fatPercent?.value ?? currentInput.fatPercent).map {
+                WeightRoundingMode.formatPercent($0)
+            }
+            items.append(ChangeDiffItem(
+                id: "formula-fat",
+                label: label,
+                before: before,
+                after: WeightRoundingMode.formatPercent(fat),
+                category: .formula
+            ))
+        }
+
+        if let sweet = sweetenerPercent {
+            let label = (sweetenerKind ?? currentInput.sweetenerKind).shortName
+            let before = (currentSolved.sweetenerPercent?.value ?? currentInput.sweetenerPercent).map {
+                WeightRoundingMode.formatPercent($0)
+            }
+            items.append(ChangeDiffItem(
+                id: "formula-sweetener",
+                label: label,
+                before: before,
+                after: WeightRoundingMode.formatPercent(sweet),
+                category: .formula
+            ))
+        }
+
+        if let eggs = eggPercent {
+            let label = (eggKind ?? currentInput.eggKind).shortName
+            let before = (currentSolved.eggPercent?.value ?? currentInput.eggPercent).map {
+                WeightRoundingMode.formatPercent($0)
+            }
+            items.append(ChangeDiffItem(
+                id: "formula-eggs",
+                label: label,
+                before: before,
+                after: WeightRoundingMode.formatPercent(eggs),
+                category: .formula
+            ))
+        }
+
+        if let dairy = dairyPercent {
+            let label = (dairyKind ?? currentInput.dairyKind).shortName
+            let before = (currentSolved.dairyPercent?.value ?? currentInput.dairyPercent).map {
+                WeightRoundingMode.formatPercent($0)
+            }
+            items.append(ChangeDiffItem(
+                id: "formula-dairy",
+                label: label,
+                before: before,
+                after: WeightRoundingMode.formatPercent(dairy),
+                category: .formula
+            ))
+        }
+
         if let loaves = loafCount, loaves > 0 {
+            let unitTitle = BreadStyleRegistry.template(for: breadStyle ?? currentInput.breadStyle).unitLabelPlural.capitalized
             items.append(ChangeDiffItem(
                 id: "formula-loaves",
-                label: "Loaves",
+                label: unitTitle,
                 before: currentLoafCount.map(String.init),
                 after: "\(loaves)",
                 category: .formula
@@ -212,12 +334,22 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case breadStyle = "bread_style"
         case waterPercent = "water_percent"
         case levainPercent = "levain_percent"
         case levainHydration = "levain_hydration"
+        case prefermentType = "preferment_type"
         case saltPercent = "salt_percent"
         case yeastPercent = "yeast_percent"
         case yeastType = "yeast_type"
+        case fatPercent = "fat_percent"
+        case fatKind = "fat_kind"
+        case sweetenerPercent = "sweetener_percent"
+        case sweetenerKind = "sweetener_kind"
+        case eggPercent = "egg_percent"
+        case eggKind = "egg_kind"
+        case dairyPercent = "dairy_percent"
+        case dairyKind = "dairy_kind"
         case flourGrams = "flour_grams"
         case targetDoughWeight = "target_dough_weight"
         case loafCount = "loaf_count"
@@ -225,11 +357,21 @@ public struct RecipeFormulaChange: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.breadStyle = BreadStyleID.parse(try? c.decodeIfPresent(String.self, forKey: .breadStyle))
         self.waterPercent = Self.decodeFlexibleDouble(c, forKey: .waterPercent)
         self.levainPercent = Self.decodeFlexibleDouble(c, forKey: .levainPercent)
         self.levainHydration = Self.decodeFlexibleDouble(c, forKey: .levainHydration)
+        self.prefermentType = PrefermentType.parse(try? c.decodeIfPresent(String.self, forKey: .prefermentType))
         self.saltPercent = Self.decodeFlexibleDouble(c, forKey: .saltPercent)
         self.yeastPercent = Self.decodeFlexibleDouble(c, forKey: .yeastPercent)
+        self.fatPercent = Self.decodeFlexibleDouble(c, forKey: .fatPercent)
+        self.fatKind = FatKind.parse(try? c.decodeIfPresent(String.self, forKey: .fatKind))
+        self.sweetenerPercent = Self.decodeFlexibleDouble(c, forKey: .sweetenerPercent)
+        self.sweetenerKind = SweetenerKind.parse(try? c.decodeIfPresent(String.self, forKey: .sweetenerKind))
+        self.eggPercent = Self.decodeFlexibleDouble(c, forKey: .eggPercent)
+        self.eggKind = EggKind.parse(try? c.decodeIfPresent(String.self, forKey: .eggKind))
+        self.dairyPercent = Self.decodeFlexibleDouble(c, forKey: .dairyPercent)
+        self.dairyKind = DairyKind.parse(try? c.decodeIfPresent(String.self, forKey: .dairyKind))
         self.flourGrams = Self.decodeFlexibleDouble(c, forKey: .flourGrams)
         self.targetDoughWeight = Self.decodeFlexibleDouble(c, forKey: .targetDoughWeight)
 
@@ -605,13 +747,15 @@ public struct RecipeProcessChange: Codable, Equatable, Sendable {
     }
 
     private static func canonicalPhaseRank(_ normalized: String) -> Int? {
-        if normalized.contains("levain") || normalized.contains("preferment") || normalized.contains("starter") { return 0 }
-        if normalized.contains("autolyse") || normalized.contains("fermentolyse") { return 1 }
-        if normalized.contains("mix") || normalized.contains("bassinage") || normalized.contains("knead") { return 2 }
+        if normalized.contains("levain") || normalized.contains("preferment") || normalized.contains("starter") || normalized.contains("poolish") || normalized.contains("biga") || normalized.contains("sauerteig") { return 0 }
+        if normalized.contains("tangzhong") || normalized.contains("yudane") || normalized.contains("scald") || normalized.contains("soaker") || normalized.contains("quell") || normalized.contains("brüh") || normalized.contains("autolyse") || normalized.contains("fermentolyse") { return 1 }
+        if normalized.contains("mix") || normalized.contains("bassinage") || normalized.contains("knead") || normalized.contains("butter") || normalized.contains("oil incorporation") { return 2 }
         if normalized.contains("bulk") || normalized.contains("fold") { return 3 }
-        if normalized.contains("divide") || normalized.contains("preshape") || normalized.contains("bench") { return 4 }
-        if normalized.contains("shape") || normalized.contains("retard") || normalized.contains("proof") || normalized.contains("cold") { return 5 }
-        if normalized.contains("bake") || normalized.contains("score") || normalized.contains("oven") || normalized.contains("cool") { return 6 }
+        if normalized.contains("divide") || normalized.contains("preshape") || normalized.contains("bench") || normalized.contains("staglio") || normalized.contains("ball") || normalized.contains("pan transfer") { return 4 }
+        if normalized.contains("shape") || normalized.contains("retard") || normalized.contains("maturation") || normalized.contains("proof") || normalized.contains("cold") || normalized.contains("temper") || normalized.contains("dimple") || normalized.contains("couche") || normalized.contains("roll") { return 5 }
+        if normalized.contains("boil") || normalized.contains("lye") || normalized.contains("lauge") || normalized.contains("bath") || normalized.contains("glaze") || normalized.contains("stretch, top") { return 6 }
+        if normalized.contains("bake") || normalized.contains("score") || normalized.contains("oven") || normalized.contains("skillet") { return 7 }
+        if normalized.contains("cure") || normalized.contains("cool") || normalized.contains("towel") || normalized.contains("unmold") { return 8 }
         return nil
     }
 
@@ -731,12 +875,22 @@ public struct BakerConsultantProposal: Codable, Equatable, Identifiable, Sendabl
                 "type": ["object", "null"],
                 "description": "Numeric formula edits (include ONLY changed keys, or null).",
                 "properties": [
+                    "bread_style": ["type": ["string", "null"], "enum": BreadStyleID.allCases.map(\.rawValue) + [NSNull()] as [Any]],
                     "water_percent": ["type": ["number", "null"]],
+                    "preferment_type": ["type": ["string", "null"], "enum": PrefermentType.allCases.map(\.rawValue) + [NSNull()] as [Any]],
                     "levain_percent": ["type": ["number", "null"]],
                     "levain_hydration": ["type": ["number", "null"]],
                     "salt_percent": ["type": ["number", "null"]],
                     "yeast_percent": ["type": ["number", "null"]],
                     "yeast_type": ["type": ["string", "null"], "enum": ["instant_dry", "active_dry", "fresh", NSNull()]],
+                    "fat_percent": ["type": ["number", "null"]],
+                    "fat_kind": ["type": ["string", "null"], "enum": FatKind.allCases.map(\.rawValue) + [NSNull()] as [Any]],
+                    "sweetener_percent": ["type": ["number", "null"]],
+                    "sweetener_kind": ["type": ["string", "null"], "enum": SweetenerKind.allCases.map(\.rawValue) + [NSNull()] as [Any]],
+                    "egg_percent": ["type": ["number", "null"]],
+                    "egg_kind": ["type": ["string", "null"], "enum": EggKind.allCases.map(\.rawValue) + [NSNull()] as [Any]],
+                    "dairy_percent": ["type": ["number", "null"]],
+                    "dairy_kind": ["type": ["string", "null"], "enum": DairyKind.allCases.map(\.rawValue) + [NSNull()] as [Any]],
                     "flour_grams": ["type": ["number", "null"]],
                     "target_dough_weight": ["type": ["number", "null"]],
                     "loaf_count": ["type": ["integer", "null"]]

@@ -64,6 +64,14 @@ public struct BakedRecipeSnapshot: Codable, Equatable, Sendable {
         )
     }
 
+    public var breadStyle: BreadStyleID {
+        input.breadStyle
+    }
+
+    public var breadStyleTemplate: BreadStyleTemplate {
+        BreadStyleRegistry.template(for: input.breadStyle)
+    }
+
     public var solved: SolvedRecipe {
         BakerMathSolver.solve(input)
     }
@@ -81,7 +89,8 @@ public struct BakedRecipeSnapshot: Codable, Equatable, Sendable {
 
 // MARK: - Temperatures Strip (1:1 Bench Log Parity)
 
-/// Logged bench temperatures matching the 5 columns of BakerCalc's A5 `PrintableBenchLogView`.
+/// Logged bench temperatures matching the columns of BakerCalc's A5 `PrintableBenchLogView`,
+/// plus an optional style-specific 6th bench metric (e.g. Deck/Stone °C for Pizza, Core Temp °C for Brioche/Rye, Boil Bath for Bagels).
 public struct BakeTemperaturesLog: Codable, Equatable, Sendable {
     public var ambientTempC: String
     public var flourTempC: String
@@ -89,23 +98,41 @@ public struct BakeTemperaturesLog: Codable, Equatable, Sendable {
     /// Final Dough Temperature (FDT) right after mixing — primary fermentation kinetics anchor.
     public var finalDoughTempC: String
     public var coldRetardTempC: String
+    /// Style-specific critical bench metric (Deck °C, Core Crumb °C, Boil/Lye Bath, Pan Size).
+    public var styleMetricValue: String
 
     public init(
         ambientTempC: String = "",
         flourTempC: String = "",
         waterTempC: String = "",
         finalDoughTempC: String = "",
-        coldRetardTempC: String = ""
+        coldRetardTempC: String = "",
+        styleMetricValue: String = ""
     ) {
         self.ambientTempC = ambientTempC
         self.flourTempC = flourTempC
         self.waterTempC = waterTempC
         self.finalDoughTempC = finalDoughTempC
         self.coldRetardTempC = coldRetardTempC
+        self.styleMetricValue = styleMetricValue
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ambientTempC, flourTempC, waterTempC, finalDoughTempC, coldRetardTempC, styleMetricValue
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ambientTempC = try c.decodeIfPresent(String.self, forKey: .ambientTempC) ?? ""
+        self.flourTempC = try c.decodeIfPresent(String.self, forKey: .flourTempC) ?? ""
+        self.waterTempC = try c.decodeIfPresent(String.self, forKey: .waterTempC) ?? ""
+        self.finalDoughTempC = try c.decodeIfPresent(String.self, forKey: .finalDoughTempC) ?? ""
+        self.coldRetardTempC = try c.decodeIfPresent(String.self, forKey: .coldRetardTempC) ?? ""
+        self.styleMetricValue = try c.decodeIfPresent(String.self, forKey: .styleMetricValue) ?? ""
     }
 
     public var filledCount: Int {
-        [ambientTempC, flourTempC, waterTempC, finalDoughTempC, coldRetardTempC]
+        [ambientTempC, flourTempC, waterTempC, finalDoughTempC, coldRetardTempC, styleMetricValue]
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .count
     }
@@ -120,7 +147,8 @@ public struct BakeTemperaturesLog: Codable, Equatable, Sendable {
             flourTempC: BakingContext.formatTemperatureDisplay(flourTempC),
             waterTempC: BakingContext.formatTemperatureDisplay(waterTempC),
             finalDoughTempC: BakingContext.formatTemperatureDisplay(finalDoughTempC),
-            coldRetardTempC: BakingContext.formatTemperatureDisplay(coldRetardTempC)
+            coldRetardTempC: BakingContext.formatTemperatureDisplay(coldRetardTempC),
+            styleMetricValue: styleMetricValue.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 }
@@ -205,7 +233,7 @@ public struct BakeStageLogEntry: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// Seeds timeline rows synchronized 1:1 with the recipe's formal baking phases when structured notes exist,
-    /// or smart dough-aware default stages matching `PrintableBenchLogView`.
+    /// or smart template-aware default stages matching `BreadStyleTemplate` and `PrintableBenchLogView`.
     public static func seedStages(from bakerNotes: String, solved: SolvedRecipe) -> [BakeStageLogEntry] {
         if let parsed = BakingProcessStep.parse(from: bakerNotes), !parsed.isEmpty {
             let timeline = BakingProcessTimeline.build(from: parsed)
@@ -217,6 +245,13 @@ public struct BakeStageLogEntry: Identifiable, Codable, Equatable, Sendable {
                     plannedStartOffset: timeline.hasTimeline ? entry.formattedStartOffset : nil,
                     plannedDuration: entry.formattedDuration
                 )
+            }
+        }
+
+        if solved.breadStyle != .sourdoughBread {
+            let templatePhases = BreadStyleRegistry.template(for: solved.breadStyle).defaultPhases
+            if !templatePhases.isEmpty {
+                return templatePhases.map { BakeStageLogEntry(phase: $0) }
             }
         }
 
@@ -402,6 +437,8 @@ public struct BakeEvaluation: Codable, Equatable, Sendable {
     public var acidity: AcidityOutcome?
     public var ovenSpring: OvenSpringOutcome?
     public var doughHandling: DoughHandlingOutcome?
+    /// Style-specific evaluation outcomes keyed by `BreadStyleEvaluationDimension.id` (e.g., `"cornicione": "Airy Honeycomb"`).
+    public var styleFacets: [String: String]
     public var whatWorkedWell: String
     public var whatToImprove: String
 
@@ -412,6 +449,7 @@ public struct BakeEvaluation: Codable, Equatable, Sendable {
         acidity: AcidityOutcome? = nil,
         ovenSpring: OvenSpringOutcome? = nil,
         doughHandling: DoughHandlingOutcome? = nil,
+        styleFacets: [String: String] = [:],
         whatWorkedWell: String = "",
         whatToImprove: String = ""
     ) {
@@ -421,8 +459,26 @@ public struct BakeEvaluation: Codable, Equatable, Sendable {
         self.acidity = acidity
         self.ovenSpring = ovenSpring
         self.doughHandling = doughHandling
+        self.styleFacets = styleFacets
         self.whatWorkedWell = whatWorkedWell
         self.whatToImprove = whatToImprove
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case overallRating, crumb, crust, acidity, ovenSpring, doughHandling, styleFacets, whatWorkedWell, whatToImprove
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.overallRating = try c.decodeIfPresent(Int.self, forKey: .overallRating).map { max(1, min(5, $0)) }
+        self.crumb = try c.decodeIfPresent(CrumbOutcome.self, forKey: .crumb)
+        self.crust = try c.decodeIfPresent(CrustOutcome.self, forKey: .crust)
+        self.acidity = try c.decodeIfPresent(AcidityOutcome.self, forKey: .acidity)
+        self.ovenSpring = try c.decodeIfPresent(OvenSpringOutcome.self, forKey: .ovenSpring)
+        self.doughHandling = try c.decodeIfPresent(DoughHandlingOutcome.self, forKey: .doughHandling)
+        self.styleFacets = try c.decodeIfPresent([String: String].self, forKey: .styleFacets) ?? [:]
+        self.whatWorkedWell = try c.decodeIfPresent(String.self, forKey: .whatWorkedWell) ?? ""
+        self.whatToImprove = try c.decodeIfPresent(String.self, forKey: .whatToImprove) ?? ""
     }
 
     public var hasAnyEvaluation: Bool {
@@ -432,6 +488,7 @@ public struct BakeEvaluation: Codable, Equatable, Sendable {
             || acidity != nil
             || ovenSpring != nil
             || doughHandling != nil
+            || !styleFacets.values.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             || !whatWorkedWell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !whatToImprove.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -443,17 +500,32 @@ public struct BakeEvaluation: Codable, Equatable, Sendable {
         if let crust { tags.append("Crust: \(crust.shortLabel)") }
         if let acidity { tags.append("Acidity: \(acidity.shortLabel)") }
         if let ovenSpring { tags.append("Spring: \(ovenSpring.displayLabel)") }
+        for (key, val) in styleFacets.sorted(by: { $0.key < $1.key }) {
+            let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                tags.append("\(key.replacingOccurrences(of: "_", with: " ").capitalized): \(trimmed)")
+            }
+        }
         return tags.joined(separator: " · ")
     }
 
     public func normalized() -> BakeEvaluation {
-        BakeEvaluation(
+        var cleanFacets: [String: String] = [:]
+        for (k, v) in styleFacets {
+            let ck = k.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cv = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ck.isEmpty && !cv.isEmpty {
+                cleanFacets[ck] = cv
+            }
+        }
+        return BakeEvaluation(
             overallRating: overallRating.map { max(1, min(5, $0)) },
             crumb: crumb,
             crust: crust,
             acidity: acidity,
             ovenSpring: ovenSpring,
             doughHandling: doughHandling,
+            styleFacets: cleanFacets,
             whatWorkedWell: whatWorkedWell.trimmingCharacters(in: .whitespacesAndNewlines),
             whatToImprove: whatToImprove.trimmingCharacters(in: .whitespacesAndNewlines)
         )
@@ -732,6 +804,7 @@ public struct BakeLogEntry: Identifiable, Codable, Equatable, Sendable {
         if evaluation.acidity != nil { count += 1 }
         if evaluation.ovenSpring != nil { count += 1 }
         if evaluation.doughHandling != nil { count += 1 }
+        count += evaluation.styleFacets.values.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
         if !evaluation.whatWorkedWell.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { count += 1 }
         if !evaluation.whatToImprove.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { count += 1 }
         count += photos.count

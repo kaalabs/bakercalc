@@ -29,7 +29,7 @@ struct ContentView: View {
                     inputBasisCard
                     variablesCard(result: result)
                     RecipeFlourBlendCard(viewModel: viewModel, solved: result)
-                    targetScalingCard(result: result)
+                    BatchGeometryScalerCard(viewModel: viewModel, solved: result)
                     notesCard
                     RecipeMetadataCard(
                         viewModel: viewModel,
@@ -57,7 +57,15 @@ struct ContentView: View {
                     }
 
                     if let levain = result.levainBreakdown {
-                        levainBreakdownCard(levain: levain)
+                        levainBreakdownCard(levain: levain, result: result)
+                    }
+
+                    if let scald = result.scaldBreakdown {
+                        scaldBreakdownCard(scald: scald)
+                    }
+
+                    if result.hasFinishingItems {
+                        finishingSummaryCard(items: result.finishingItems)
                     }
 
                     if result.status == .solved || result.status == .needsWeightAnchor {
@@ -79,6 +87,9 @@ struct ContentView: View {
         }
         .frame(minWidth: 1240, minHeight: 680)
         .appUpdateOverlay(updateVM: updateViewModel)
+        .sheet(isPresented: $viewModel.isQuickTemplatePickerPresented) {
+            QuickTemplatePickerSheet(viewModel: viewModel)
+        }
         .sheet(isPresented: $viewModel.isSaveRecipeSheetPresented) {
             SaveRecipeSheet(
                 viewModel: viewModel,
@@ -116,6 +127,14 @@ struct ContentView: View {
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Menu {
+                    Button {
+                        viewModel.isQuickTemplatePickerPresented = true
+                    } label: {
+                        Label("New from Bread-Style Template…", systemImage: "square.grid.2x2")
+                    }
+
+                    Divider()
+
                     if !viewModel.savedRecipes.isEmpty {
                         Section("Saved Recipes") {
                             ForEach(viewModel.savedRecipes) { recipe in
@@ -124,7 +143,7 @@ struct ContentView: View {
                                 } label: {
                                     VStack(alignment: .leading) {
                                         Text(viewModel.activeRecipeID == recipe.id ? "✓ \(recipe.name)" : recipe.name)
-                                        Text(recipe.subtitle)
+                                        Text("\(recipe.input.breadStyle.shortName) · \(recipe.subtitle)")
                                     }
                                 }
                             }
@@ -264,21 +283,27 @@ struct ContentView: View {
     // MARK: - Left Column Cards
 
     private var recipeHeaderCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let template = viewModel.activeTemplate
+        return VStack(alignment: .leading, spacing: 10) {
+            BreadStylePickerBar(viewModel: viewModel)
+
+            Divider()
+
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("RECIPE NAME")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    TextField("e.g. Country Sourdough", text: $viewModel.recipeName)
+                    TextField("e.g. \(template.starterPresets.first?.name ?? template.displayName)", text: $viewModel.recipeName)
                         .textFieldStyle(.roundedBorder)
                         .font(.headline)
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("LOAVES")
+                    Text(template.unitLabelPlural.uppercased())
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                     TextField("—", text: $viewModel.loafCountText)
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
@@ -459,6 +484,7 @@ struct ContentView: View {
     }
 
     private func variablesCard(result: SolvedRecipe) -> some View {
+        let template = viewModel.activeTemplate
         let flourDisplayValue = (viewModel.inputBasis == .totalFormula)
             ? result.totalFlour?.value
             : result.netFlour?.value
@@ -468,7 +494,7 @@ struct ContentView: View {
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("FORMULA VARIABLES")
+                Text("FORMULA VARIABLES · \(template.shortName.uppercased())")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -494,7 +520,7 @@ struct ContentView: View {
 
             Divider()
 
-            // 1. FLOUR
+            // 1. FLOUR (Always visible)
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(viewModel.inputBasis == .totalFormula ? "Total Flour" : "Net Flour")
@@ -513,7 +539,6 @@ struct ContentView: View {
                 )
                 .frame(width: 112)
 
-                // Flour % is always 100% in Total Formula mode (or net flour % in Net Mix mode)
                 HStack(spacing: 4) {
                     Spacer()
                     if viewModel.inputBasis == .totalFormula {
@@ -535,14 +560,20 @@ struct ContentView: View {
                 .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
 
-            // 2. WATER
+            // 2. WATER (Always visible)
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(viewModel.inputBasis == .totalFormula ? "Total Water" : "Net Water")
                         .font(.body.weight(.medium))
-                    Text("True hydration %")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if result.hasLiquidBearingEnrichments, let eff = result.effectiveLiquidHydrationPercent {
+                        Text("Eff. liquid: \(WeightRoundingMode.formatPercent(eff))")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color.bakeryTeal)
+                    } else {
+                        Text("True hydration %")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -550,7 +581,8 @@ struct ContentView: View {
                     text: $viewModel.waterGramsText,
                     unit: "g",
                     calculatedText: waterDisplayValue.map { viewModel.roundingMode.formatGrams($0) },
-                    isMicro: false
+                    isMicro: false,
+                    isZeroDefault: result.totalWater?.origin == .defaultZero
                 )
                 .frame(width: 112)
 
@@ -558,25 +590,243 @@ struct ContentView: View {
                     text: $viewModel.waterPercentText,
                     unit: "%",
                     calculatedText: result.trueHydrationPercent.map { WeightRoundingMode.formatPercent($0.value) },
-                    isMicro: false
+                    isMicro: false,
+                    isZeroDefault: result.trueHydrationPercent?.origin == .defaultZero
                 )
                 .frame(width: 102)
             }
 
+            // 3. PREFERMENT (Progressive disclosure: Levain / Poolish / Biga / Pâte Fermentée / Rye Sauerteig)
+            if viewModel.isSlotVisible(.preferment) {
+                Divider()
+                prefermentVariableSection(result: result, template: template)
+            }
+
+            // 4. COMMERCIAL YEAST (Progressive disclosure)
+            if viewModel.isSlotVisible(.yeast) {
+                Divider()
+                yeastVariableSection(result: result)
+            }
+
+            // 5. SALT (Progressive disclosure; primary for all templates)
+            if viewModel.isSlotVisible(.salt) {
+                Divider()
+                saltVariableSection(result: result, template: template)
+            }
+
+            // 6. OIL / FAT ENRICHMENT (Progressive disclosure)
+            if viewModel.isSlotVisible(.fat) {
+                Divider()
+                enrichmentVariableSection(
+                    slot: .fat,
+                    title: viewModel.fatKind.shortName,
+                    subtitle: viewModel.fatKind == .butter ? "16% water · adds to eff. hydr." : "Tenderizer & crust crispness",
+                    gramsText: $viewModel.fatGramsText,
+                    percentText: $viewModel.fatPercentText,
+                    solvedGrams: result.fatGrams,
+                    solvedPercent: result.fatPercent,
+                    isMicro: false,
+                    quickPercents: template.fatQuickPercents
+                ) {
+                    Picker("Fat Kind", selection: $viewModel.fatKind) {
+                        ForEach(FatKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.mini)
+                }
+            }
+
+            // 7. SUGAR / SWEETENER / MALT (Progressive disclosure)
+            if viewModel.isSlotVisible(.sweetener) {
+                Divider()
+                enrichmentVariableSection(
+                    slot: .sweetener,
+                    title: viewModel.sweetenerKind.shortName,
+                    subtitle: viewModel.sweetenerKind == .diastaticMalt ? "Enzymatic browning (0.2–0.5%)" : "Browning, flavor & tenderness",
+                    gramsText: $viewModel.sweetenerGramsText,
+                    percentText: $viewModel.sweetenerPercentText,
+                    solvedGrams: result.sweetenerGrams,
+                    solvedPercent: result.sweetenerPercent,
+                    isMicro: viewModel.sweetenerKind.isMicroIngredient,
+                    quickPercents: template.sweetenerQuickPercents
+                ) {
+                    Picker("Sweetener Kind", selection: $viewModel.sweetenerKind) {
+                        ForEach(SweetenerKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.mini)
+                }
+            }
+
+            // 8. EGGS (Progressive disclosure)
+            if viewModel.isSlotVisible(.eggs) {
+                Divider()
+                let eggUnitNote: String = {
+                    if let g = result.eggGrams?.value, g > 0.1 {
+                        let count = g / viewModel.eggKind.approxGramsPerUnit
+                        return String(format: "≈ %.1f %@ (%.0f%% water)", count, viewModel.eggKind == .wholeEgg ? "large eggs" : "yolks", viewModel.eggKind.waterContentFraction * 100)
+                    }
+                    return String(format: "%.0f%% water · contributes to eff. hydr.", viewModel.eggKind.waterContentFraction * 100)
+                }()
+                enrichmentVariableSection(
+                    slot: .eggs,
+                    title: viewModel.eggKind.shortName,
+                    subtitle: eggUnitNote,
+                    gramsText: $viewModel.eggGramsText,
+                    percentText: $viewModel.eggPercentText,
+                    solvedGrams: result.eggGrams,
+                    solvedPercent: result.eggPercent,
+                    isMicro: false,
+                    quickPercents: [10, 25, 50]
+                ) {
+                    Picker("Egg Kind", selection: $viewModel.eggKind) {
+                        ForEach(EggKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.mini)
+                }
+            }
+
+            // 9. DAIRY / MILK / YOGURT (Progressive disclosure)
+            if viewModel.isSlotVisible(.dairy) {
+                Divider()
+                enrichmentVariableSection(
+                    slot: .dairy,
+                    title: viewModel.dairyKind.shortName,
+                    subtitle: viewModel.dairyKind.waterContentFraction > 0
+                        ? String(format: "%.0f%% water · counts toward eff. hydr.", viewModel.dairyKind.waterContentFraction * 100)
+                        : "Dry milk solids (0% water)",
+                    gramsText: $viewModel.dairyGramsText,
+                    percentText: $viewModel.dairyPercentText,
+                    solvedGrams: result.dairyGrams,
+                    solvedPercent: result.dairyPercent,
+                    isMicro: false,
+                    quickPercents: viewModel.breadStyle == .flatbreads ? [15, 25, 35] : [15, 40, 60]
+                ) {
+                    Picker("Dairy Kind", selection: $viewModel.dairyKind) {
+                        ForEach(DairyKind.allCases) { kind in
+                            Text(kind.displayName).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.mini)
+                }
+            }
+
+            // 10. TANGZHONG / SCALD / SOAKER (Progressive disclosure)
+            if viewModel.isSlotVisible(.scaldOrSoaker) {
+                Divider()
+                scaldOrSoakerEditor(result: result)
+            }
+
+            // 11. DOUGH INCLUSIONS (Progressive disclosure)
+            if viewModel.isSlotVisible(.inclusions) {
+                Divider()
+                inclusionsEditor(result: result)
+            }
+
+            // 12. FINISHING / BRINE / BATH / TOPPINGS (Progressive disclosure)
+            if viewModel.isSlotVisible(.finishing) {
+                Divider()
+                finishingEditor()
+            }
+
+            // Progressive Disclosure `+ Add Ingredient` Chip Bar
+            let addable = viewModel.availableAddableSlots
+            if !addable.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("ADD OPTIONAL INGREDIENT")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(addable) { slot in
+                                Button {
+                                    viewModel.revealSlot(slot)
+                                } label: {
+                                    Label(addChipTitle(for: slot), systemImage: "plus")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.secondary.opacity(0.10), in: Capsule())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+
             Divider()
 
-            // 3. LEVAIN + LEVAIN HYDRATION
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Levain")
-                            .font(.body.weight(.medium))
-                        Text("Inoculation / preferment")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.bakeryTeal)
+                    .frame(width: 7, height: 7)
+                Text("Leave any field blank to calculate it automatically from the others.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.subtleBorder.opacity(0.6), lineWidth: 1))
+    }
 
+    // MARK: - Progressive-Disclosure Variable Rows
+
+    @ViewBuilder
+    private func carriedOverBadge(for slot: IngredientSlot) -> some View {
+        if viewModel.isCarriedOverSlot(slot) {
+            HStack(spacing: 3) {
+                Text("Carried over")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color.bakeryAmber)
+                Button {
+                    viewModel.clearSlot(slot)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.bakeryAmber)
+                }
+                .buttonStyle(.plain)
+                .help("Clear carried-over ingredient")
+            }
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Color.bakeryAmber.opacity(0.14), in: Capsule())
+        }
+    }
+
+    private func prefermentVariableSection(result: SolvedRecipe, template: BreadStyleTemplate) -> some View {
+        let isActive = viewModel.prefermentType != .straightDough
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(isActive ? viewModel.prefermentType.shortName : "Preferment")
+                            .font(.body.weight(.medium))
+                        carriedOverBadge(for: .preferment)
+                    }
+                    Text(isActive ? "Distributed into net flour & water" : "Straight dough (disabled)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isActive {
                     SolverNumberField(
                         text: $viewModel.levainGramsText,
                         unit: "g",
@@ -599,29 +849,52 @@ struct ContentView: View {
                     )
                     .frame(width: 102)
                 }
+            }
 
-                // Levain Hydration Sub-row
-                HStack(spacing: 6) {
-                    Image(systemName: "drop.halffull")
-                        .font(.caption)
-                        .foregroundStyle(Color.bakeryAmber)
-                    Text("Levain Hydration:")
+            // Preferment Type Picker + Hydration Sub-row
+            HStack(spacing: 6) {
+                Picker("Preferment", selection: Binding(
+                    get: { viewModel.prefermentType },
+                    set: { newType in
+                        viewModel.prefermentType = newType
+                        if newType == .straightDough {
+                            viewModel.levainGramsText = ""
+                            viewModel.levainPercentText = ""
+                            viewModel.prefermentYeastPercentText = ""
+                        } else {
+                            viewModel.levainHydrationText = RecipeViewModel.formatEditableNumber(newType.defaultHydration, maxDecimals: 0)
+                        }
+                    }
+                )) {
+                    ForEach(PrefermentType.allCases) { pType in
+                        Text(pType.displayName).tag(pType)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+
+                if isActive {
+                    Spacer(minLength: 4)
+                    Text("Hydr:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-
                     TextField("100", text: $viewModel.levainHydrationText)
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.trailing)
                         .monospacedDigit()
                         .font(.caption)
-                        .frame(width: 52)
+                        .frame(width: 48)
                     Text("%")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.leading, 8)
 
-                    Spacer()
-
-                    ForEach([50, 60, 100, 125], id: \.self) { hydr in
+            if isActive {
+                HStack(spacing: 5) {
+                    ForEach(viewModel.prefermentType.hydrationQuickPills, id: \.self) { hydr in
                         let isSelected = abs((RecipeViewModel.parseNumber(viewModel.levainHydrationText) ?? -1) - Double(hydr)) < 0.1
                         Button("\(hydr)%") {
                             viewModel.levainHydrationText = "\(hydr)"
@@ -629,172 +902,433 @@ struct ContentView: View {
                         .buttonStyle(.plain)
                         .font(.caption2.monospacedDigit().weight(isSelected ? .semibold : .regular))
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            isSelected ? Color.bakeryAmber.opacity(0.2) : Color.secondary.opacity(0.1),
-                            in: Capsule()
-                        )
+                        .padding(.vertical, 2.5)
+                        .background(isSelected ? Color.bakeryAmber.opacity(0.2) : Color.secondary.opacity(0.1), in: Capsule())
                         .foregroundStyle(isSelected ? Color.bakeryAmber : .secondary)
                     }
-                }
-                .padding(.leading, 8)
-            }
 
-            Divider()
+                    Spacer()
 
-            // 4. YEAST + YEAST TYPE
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Yeast")
-                            .font(.body.weight(.medium))
-                        Text(viewModel.yeastType.shortName)
+                    if viewModel.prefermentType.usesCommercialYeastInPreferment {
+                        Text("Pref. Yeast:")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        TextField("0.05", text: $viewModel.prefermentYeastPercentText)
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                            .font(.caption2)
+                            .frame(width: 46)
+                        Text("%")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    SolverNumberField(
-                        text: $viewModel.yeastGramsText,
-                        unit: "g",
-                        calculatedText: result.yeastGrams.flatMap {
-                            $0.origin == .defaultZero ? "0 g" : viewModel.roundingMode.formatGrams($0.value, isMicroIngredient: true)
-                        },
-                        isMicro: true,
-                        isZeroDefault: result.yeastGrams?.origin == .defaultZero
-                    )
-                    .frame(width: 112)
-
-                    SolverNumberField(
-                        text: $viewModel.yeastPercentText,
-                        unit: "%",
-                        calculatedText: result.yeastPercent.flatMap {
-                            $0.origin == .defaultZero ? "0%" : WeightRoundingMode.formatPercent($0.value, isMicroIngredient: true)
-                        },
-                        isMicro: true,
-                        isZeroDefault: result.yeastPercent?.origin == .defaultZero
-                    )
-                    .frame(width: 102)
-                }
-
-                HStack(spacing: 8) {
-                    Text("Yeast Type:")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Picker("Yeast Type", selection: Binding(
-                        get: { viewModel.yeastType },
-                        set: { viewModel.convertYeastType(to: $0, scaleExistingDosage: true) }
-                    )) {
-                        ForEach(YeastType.allCases) { type in
-                            Text(type.rawValue).tag(type)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    Spacer()
                 }
                 .padding(.leading, 8)
             }
+        }
+    }
 
-            Divider()
-
-            // 5. SALT (OPTIONAL)
+    private func yeastVariableSection(result: SolvedRecipe) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text("Salt")
+                        Text("Yeast")
                             .font(.body.weight(.medium))
-                        if viewModel.saltGramsText.isEmpty && viewModel.saltPercentText.isEmpty {
-                            Button("2%") {
-                                viewModel.saltPercentText = "2"
-                            }
-                            .buttonStyle(.plain)
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                            .foregroundStyle(.secondary)
-                            .help("Quick-fill standard 2% bakery salt")
-                        }
+                        carriedOverBadge(for: .yeast)
                     }
-                    Text("Optional (typ. 1.8–2.2%)")
+                    Text(viewModel.yeastType.shortName)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 SolverNumberField(
-                    text: $viewModel.saltGramsText,
+                    text: $viewModel.yeastGramsText,
                     unit: "g",
-                    calculatedText: result.saltGrams.flatMap {
+                    calculatedText: result.yeastGrams.flatMap {
                         $0.origin == .defaultZero ? "0 g" : viewModel.roundingMode.formatGrams($0.value, isMicroIngredient: true)
                     },
                     isMicro: true,
-                    isZeroDefault: result.saltGrams?.origin == .defaultZero
+                    isZeroDefault: result.yeastGrams?.origin == .defaultZero
                 )
                 .frame(width: 112)
 
                 SolverNumberField(
-                    text: $viewModel.saltPercentText,
+                    text: $viewModel.yeastPercentText,
                     unit: "%",
-                    calculatedText: result.saltPercent.flatMap {
+                    calculatedText: result.yeastPercent.flatMap {
                         $0.origin == .defaultZero ? "0%" : WeightRoundingMode.formatPercent($0.value, isMicroIngredient: true)
                     },
                     isMicro: true,
-                    isZeroDefault: result.saltPercent?.origin == .defaultZero
+                    isZeroDefault: result.yeastPercent?.origin == .defaultZero
                 )
                 .frame(width: 102)
             }
 
-            Divider()
-
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(Color.bakeryTeal)
-                    .frame(width: 7, height: 7)
-                Text("Leave any field blank to calculate it automatically from the others.")
+            HStack(spacing: 8) {
+                Text("Yeast Type:")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Picker("Yeast Type", selection: Binding(
+                    get: { viewModel.yeastType },
+                    set: { viewModel.convertYeastType(to: $0, scaleExistingDosage: true) }
+                )) {
+                    ForEach(YeastType.allCases) { type in
+                        Text(type.rawValue).tag(type)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                Spacer()
             }
+            .padding(.leading, 8)
         }
-        .padding(14)
-        .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.subtleBorder.opacity(0.6), lineWidth: 1))
     }
 
-    private func targetScalingCard(result: SolvedRecipe) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func saltVariableSection(result: SolvedRecipe, template: BreadStyleTemplate) -> some View {
+        let quickSalt = template.defaultSaltQuickPercent
+        let quickLabel = RecipeViewModel.formatEditableNumber(quickSalt, maxDecimals: 1)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text("Salt")
+                        .font(.body.weight(.medium))
+                    if viewModel.saltGramsText.isEmpty && viewModel.saltPercentText.isEmpty {
+                        Button("\(quickLabel)%") {
+                            viewModel.saltPercentText = quickLabel
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption2.weight(.medium))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .foregroundStyle(.secondary)
+                        .help("Quick-fill \(template.shortName) standard \(quickLabel)% salt")
+                    }
+                }
+                Text("Typ. \(RecipeViewModel.formatEditableNumber(template.advisoryProfile.saltRange.lowerBound, maxDecimals: 1))–\(RecipeViewModel.formatEditableNumber(template.advisoryProfile.saltRange.upperBound, maxDecimals: 1))%")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            SolverNumberField(
+                text: $viewModel.saltGramsText,
+                unit: "g",
+                calculatedText: result.saltGrams.flatMap {
+                    $0.origin == .defaultZero ? "0 g" : viewModel.roundingMode.formatGrams($0.value, isMicroIngredient: true)
+                },
+                isMicro: true,
+                isZeroDefault: result.saltGrams?.origin == .defaultZero
+            )
+            .frame(width: 112)
+
+            SolverNumberField(
+                text: $viewModel.saltPercentText,
+                unit: "%",
+                calculatedText: result.saltPercent.flatMap {
+                    $0.origin == .defaultZero ? "0%" : WeightRoundingMode.formatPercent($0.value, isMicroIngredient: true)
+                },
+                isMicro: true,
+                isZeroDefault: result.saltPercent?.origin == .defaultZero
+            )
+            .frame(width: 102)
+        }
+    }
+
+    private func enrichmentVariableSection<KindPicker: View>(
+        slot: IngredientSlot,
+        title: String,
+        subtitle: String,
+        gramsText: Binding<String>,
+        percentText: Binding<String>,
+        solvedGrams: SolvedValue?,
+        solvedPercent: SolvedValue?,
+        isMicro: Bool,
+        quickPercents: [Double],
+        @ViewBuilder kindPicker: () -> KindPicker
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("TARGET TOTAL DOUGH WEIGHT")
-                        .font(.caption2.weight(.semibold))
+                    HStack(spacing: 5) {
+                        Text(title)
+                            .font(.body.weight(.medium))
+                        carriedOverBadge(for: slot)
+                    }
+                    Text(subtitle)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                    Text("Optional: clear Flour (g) to scale batch backwards")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 SolverNumberField(
-                    text: $viewModel.targetDoughWeightText,
+                    text: gramsText,
                     unit: "g",
-                    calculatedText: result.totalDoughWeight.map { viewModel.roundingMode.formatGrams($0.value) },
-                    isMicro: false
+                    calculatedText: solvedGrams.flatMap {
+                        $0.origin == .defaultZero ? "0 g" : viewModel.roundingMode.formatGrams($0.value, isMicroIngredient: isMicro)
+                    },
+                    isMicro: isMicro,
+                    isZeroDefault: solvedGrams?.origin == .defaultZero
                 )
-                .frame(width: 126)
+                .frame(width: 112)
+
+                SolverNumberField(
+                    text: percentText,
+                    unit: "%",
+                    calculatedText: solvedPercent.flatMap {
+                        $0.origin == .defaultZero ? "0%" : WeightRoundingMode.formatPercent($0.value, isMicroIngredient: isMicro)
+                    },
+                    isMicro: isMicro,
+                    isZeroDefault: solvedPercent?.origin == .defaultZero
+                )
+                .frame(width: 102)
+            }
+
+            HStack(spacing: 6) {
+                kindPicker()
+                Spacer()
+                ForEach(quickPercents, id: \.self) { pct in
+                    let isSel = abs((RecipeViewModel.parseNumber(percentText.wrappedValue) ?? -1) - pct) < 0.05
+                    Button("\(RecipeViewModel.formatEditableNumber(pct, maxDecimals: 1))%") {
+                        gramsText.wrappedValue = ""
+                        percentText.wrappedValue = pct == 0 ? "" : RecipeViewModel.formatEditableNumber(pct, maxDecimals: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.monospacedDigit().weight(isSel ? .semibold : .regular))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(isSel ? Color.bakeryAmber.opacity(0.2) : Color.secondary.opacity(0.1), in: Capsule())
+                    .foregroundStyle(isSel ? Color.bakeryAmber : .secondary)
+                }
+            }
+            .padding(.leading, 8)
+        }
+    }
+
+    private func scaldOrSoakerEditor(result: SolvedRecipe) -> some View {
+        let activeScald = viewModel.scaldOrSoaker ?? ScaldOrSoakerInput(kind: viewModel.activeTemplate.defaultScaldKind ?? .tangzhong)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text("SCALD / TANGZHONG / SOAKER")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.bakeryTeal)
+                carriedOverBadge(for: .scaldOrSoaker)
+                Spacer()
+                Button("Remove") {
+                    viewModel.clearSlot(.scaldOrSoaker)
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                Picker("Kind", selection: Binding(
+                    get: { activeScald.kind },
+                    set: { newKind in
+                        viewModel.scaldOrSoaker = ScaldOrSoakerInput(kind: newKind)
+                    }
+                )) {
+                    ForEach(ScaldOrSoakerKind.allCases) { k in
+                        Text(k.displayName).tag(k)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+
+                Spacer()
+
+                Text("Dry %:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                TextField("6", text: Binding(
+                    get: { RecipeViewModel.formatEditableNumber(activeScald.dryPercentOfTotalFlour, maxDecimals: 1) },
+                    set: { txt in
+                        var copy = activeScald
+                        copy.dryPercentOfTotalFlour = max(0, RecipeViewModel.parseNumber(txt) ?? 0)
+                        viewModel.scaldOrSoaker = copy
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .font(.caption)
+                .frame(width: 46)
+
+                Text("Water %:")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                TextField("500", text: Binding(
+                    get: { RecipeViewModel.formatEditableNumber(activeScald.liquidRatioPercent, maxDecimals: 0) },
+                    set: { txt in
+                        var copy = activeScald
+                        copy.liquidRatioPercent = max(0, RecipeViewModel.parseNumber(txt) ?? 0)
+                        viewModel.scaldOrSoaker = copy
+                    }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .font(.caption)
+                .frame(width: 52)
+            }
+
+            if let bd = result.scaldBreakdown {
+                Text("\(bd.label): \(viewModel.roundingMode.formatGrams(bd.dryGrams)) dry + \(viewModel.roundingMode.formatGrams(bd.liquidGrams)) water = \(viewModel.roundingMode.formatGrams(bd.totalGrams)) (\(bd.isSubtractedFromNetMix ? "subtracted from net mix" : "added alongside base dough"))")
+                    .font(.caption2)
+                    .foregroundStyle(Color.bakeryTeal)
             }
         }
-        .padding(14)
-        .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.subtleBorder.opacity(0.6), lineWidth: 1))
+    }
+
+    private func inclusionsEditor(result: SolvedRecipe) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("DOUGH INCLUSIONS (MIX-INS)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.bakeryTeal)
+                Spacer()
+                Button {
+                    viewModel.inclusions.append(DoughInclusionItem(name: "", percent: 15))
+                } label: {
+                    Label("Add", systemImage: "plus")
+                        .font(.caption2)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            ForEach(Array(viewModel.inclusions.enumerated()), id: \.element.id) { idx, item in
+                let solvedItem = result.solvedInclusions.first(where: { $0.id == item.id })
+                HStack(spacing: 6) {
+                    TextField("e.g. Toasted seeds, olives, walnuts…", text: Binding(
+                        get: { viewModel.inclusions[idx].name },
+                        set: { viewModel.inclusions[idx].name = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+
+                    TextField("%", text: Binding(
+                        get: { viewModel.inclusions[idx].percent.map { RecipeViewModel.formatEditableNumber($0, maxDecimals: 1) } ?? "" },
+                        set: { txt in
+                            viewModel.inclusions[idx].percent = RecipeViewModel.parseNumber(txt)
+                            viewModel.inclusions[idx].grams = nil
+                        }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                    .font(.caption)
+                    .frame(width: 50)
+                    Text("%")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    if let sg = solvedItem?.grams {
+                        Text(viewModel.roundingMode.formatGrams(sg))
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(Color.bakeryTeal)
+                            .frame(width: 52, alignment: .trailing)
+                    }
+
+                    Button {
+                        viewModel.inclusions.remove(at: idx)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func finishingEditor() -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("FINISHING / BRINE / BATH / TOPPINGS")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.bakeryAmber)
+                Spacer()
+                Button {
+                    viewModel.finishingItems.append(FinishingSpecItem(name: "", amountDescription: ""))
+                } label: {
+                    Label("Add", systemImage: "plus")
+                        .font(.caption2)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+
+            ForEach(Array(viewModel.finishingItems.enumerated()), id: \.element.id) { idx, _ in
+                HStack(spacing: 6) {
+                    TextField("Item (e.g. Salamoia, Boil Bath)", text: Binding(
+                        get: { viewModel.finishingItems[idx].name },
+                        set: { viewModel.finishingItems[idx].name = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+                    .frame(width: 132)
+
+                    TextField("Amount / spec…", text: Binding(
+                        get: { viewModel.finishingItems[idx].amountDescription },
+                        set: { viewModel.finishingItems[idx].amountDescription = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+
+                    Button {
+                        viewModel.finishingItems.remove(at: idx)
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func addChipTitle(for slot: IngredientSlot) -> String {
+        switch slot {
+        case .preferment: return "Preferment"
+        case .yeast: return "Yeast"
+        case .salt: return "Salt"
+        case .fat: return viewModel.fatKind.shortName
+        case .sweetener: return viewModel.sweetenerKind.shortName
+        case .eggs: return viewModel.eggKind.shortName
+        case .dairy: return viewModel.dairyKind.shortName
+        case .scaldOrSoaker: return "Tangzhong / Scald"
+        case .inclusions: return "Inclusions"
+        case .finishing: return "Brine / Toppings"
+        }
     }
 
     private var notesCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("BAKER'S NOTES (INCLUDED WHEN PRINTING)")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("BAKER'S NOTES (INCLUDED WHEN PRINTING)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    viewModel.insertActiveStylePhaseSkeleton()
+                } label: {
+                    Label("Insert \(viewModel.activeTemplate.shortName) Phases", systemImage: "list.number")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.link)
+                .foregroundStyle(Color.bakeryTeal)
+                .help("Insert numbered canonical \(viewModel.activeTemplate.displayName) phases into Baker's Notes")
+            }
             TextEditor(text: $viewModel.bakerNotes)
                 .font(.callout)
                 .frame(minHeight: 96, maxHeight: 180)
@@ -849,23 +1383,70 @@ struct ContentView: View {
     }
 
     private func heroMetricsStrip(result: SolvedRecipe) -> some View {
-        let loafSubtitle: String = {
-            guard let total = result.totalDoughWeight?.value, let count = viewModel.loafCount, count > 1 else {
+        let template = viewModel.activeTemplate
+        let unitSubtitle: String = {
+            guard let total = result.totalDoughWeight?.value else {
                 return result.totalMassPercent.map { "Mass factor \(WeightRoundingMode.formatPercent($0))" } ?? "All ingredients"
             }
-            return "\(count) × \(viewModel.roundingMode.formatGrams(total / Double(count)))"
+            if let count = viewModel.loafCount, count > 1 {
+                return "\(count) × \(viewModel.roundingMode.formatGrams(total / Double(count)))"
+            }
+            if let geom = viewModel.geometrySpec,
+               let geomSummary = BatchGeometryCalculator.summaryLabel(for: geom, unitSingular: template.unitLabelSingular, unitPlural: template.unitLabelPlural, roundingMode: viewModel.roundingMode) {
+                return geomSummary
+            }
+            return result.totalMassPercent.map { "Mass factor \(WeightRoundingMode.formatPercent($0))" } ?? "Base dough"
         }()
 
-        let mixHydrSubtitle: String = {
-            guard result.hasLevain,
-                  let trueH = result.trueHydrationPercent?.value,
-                  let mixH = result.mixHydrationPercent else {
-                return "No levain shift"
+        let hydrationTileTitle = result.hasLiquidBearingEnrichments ? "Eff. Hydration" : "True Hydration"
+        let hydrationTileValue: String = {
+            if result.hasLiquidBearingEnrichments, let eff = result.effectiveLiquidHydrationPercent {
+                return WeightRoundingMode.formatPercent(eff)
             }
-            let diff = mixH - trueH
-            if abs(diff) < 0.05 { return "Matches true hydr." }
-            let sign = diff > 0 ? "+" : ""
-            return "\(sign)\(String(format: "%.1f", diff))% vs true"
+            return result.trueHydrationPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—"
+        }()
+        let hydrationTileSubtitle: String = {
+            if result.hasLiquidBearingEnrichments, let pureW = result.trueHydrationPercent?.value {
+                return "Pure water \(WeightRoundingMode.formatPercent(pureW)) + dairy/eggs"
+            }
+            return "Total water ÷ total flour"
+        }()
+
+        let thirdTileTitle = result.hasLevain || result.hasScaldOrSoaker ? "Mix Hydration" : "Enrichments"
+        let thirdTileValue: String = {
+            if result.hasLevain || result.hasScaldOrSoaker {
+                return result.mixHydrationPercent.map { WeightRoundingMode.formatPercent($0) } ?? "—"
+            }
+            return result.hasEnrichments ? WeightRoundingMode.formatPercent(result.totalEnrichmentPercent) : "Lean (0%)"
+        }()
+        let thirdTileSubtitle: String = {
+            if result.hasLevain || result.hasScaldOrSoaker {
+                guard let trueH = result.trueHydrationPercent?.value, let mixH = result.mixHydrationPercent else { return "Net bowl ratio" }
+                let diff = mixH - trueH
+                if abs(diff) < 0.05 { return "Matches true hydr." }
+                return "\(diff > 0 ? "+" : "")\(String(format: "%.1f", diff))% vs true"
+            }
+            return result.hasEnrichments ? "Fat + sugar + eggs + dairy" : "Flour, water, salt, leaven"
+        }()
+
+        let fourthTileTitle = result.hasLevain ? "Pre-Fermented" : (result.hasInclusions ? "Total Batch" : "Style Template")
+        let fourthTileValue: String = {
+            if result.hasLevain {
+                return result.prefermentedFlourPercent.map { WeightRoundingMode.formatPercent($0) } ?? "0%"
+            }
+            if result.hasInclusions, let batch = result.totalBatchWeightWithInclusions {
+                return viewModel.roundingMode.formatGrams(batch)
+            }
+            return template.shortName
+        }()
+        let fourthTileSubtitle: String = {
+            if result.hasLevain {
+                return "PFF (\(WeightRoundingMode.formatPercent(result.levainPercent?.value ?? 0)) \(result.prefermentType.shortName.lowercased()))"
+            }
+            if result.hasInclusions {
+                return "Incl. +\(viewModel.roundingMode.formatGrams(result.totalInclusionsGrams)) mix-ins"
+            }
+            return result.hasYeast ? "Straight dough" : template.defaultGeometryMode.displayName
         }()
 
         return LazyVGrid(columns: [
@@ -875,36 +1456,37 @@ struct ContentView: View {
             GridItem(.flexible(), spacing: 10)
         ], spacing: 10) {
             MetricTile(
-                title: "Total Dough",
+                title: result.hasInclusions ? "Base Dough" : "Total Dough",
                 value: result.totalDoughWeight.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—",
-                subtitle: loafSubtitle,
+                subtitle: unitSubtitle,
                 accent: .bakeryAmber
             )
             MetricTile(
-                title: "True Hydration",
-                value: result.trueHydrationPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
-                subtitle: "Total water ÷ total flour",
+                title: hydrationTileTitle,
+                value: hydrationTileValue,
+                subtitle: hydrationTileSubtitle,
                 accent: .bakeryTeal
             )
             MetricTile(
-                title: "Mix Hydration",
-                value: result.mixHydrationPercent.map { WeightRoundingMode.formatPercent($0) } ?? "—",
-                subtitle: mixHydrSubtitle,
+                title: thirdTileTitle,
+                value: thirdTileValue,
+                subtitle: thirdTileSubtitle,
                 accent: .secondary
             )
             MetricTile(
-                title: "Pre-Fermented",
-                value: result.prefermentedFlourPercent.map { WeightRoundingMode.formatPercent($0) } ?? "0%",
-                subtitle: result.hasLevain
-                    ? "PFF (\(WeightRoundingMode.formatPercent(result.levainPercent?.value ?? 0)) levain)"
-                    : "Straight dough",
+                title: fourthTileTitle,
+                value: fourthTileValue,
+                subtitle: fourthTileSubtitle,
                 accent: .bakeryWheat
             )
         }
     }
 
     private func finalMixCard(result: SolvedRecipe) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let hasNetDeductions = result.hasLevain || (result.scaldBreakdown?.isSubtractedFromNetMix == true)
+        let template = viewModel.activeTemplate
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("FINAL DOUGH MIX (NET DOSAGES)")
@@ -915,17 +1497,21 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if result.hasLevain {
-                    Label("Levain distributed", systemImage: "arrow.triangle.branch")
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.bakeryTeal.opacity(0.12), in: Capsule())
-                        .foregroundStyle(Color.bakeryTeal)
+                if hasNetDeductions {
+                    Label(
+                        result.hasLevain && result.scaldBreakdown?.isSubtractedFromNetMix == true
+                            ? "\(result.prefermentType.shortName) & \(result.scaldBreakdown?.label ?? "Scald") split"
+                            : (result.hasLevain ? "\(result.prefermentType.shortName) distributed" : "\(result.scaldBreakdown?.label ?? "Scald") distributed"),
+                        systemImage: "arrow.triangle.branch"
+                    )
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.bakeryTeal.opacity(0.12), in: Capsule())
+                    .foregroundStyle(Color.bakeryTeal)
                 }
             }
 
-            // Table Header
             HStack {
                 Text("Ingredient")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -941,13 +1527,10 @@ struct ContentView: View {
 
             let tf = result.totalFlour?.value ?? 0
 
-            // Net Flour
             if let nf = result.netFlour?.value {
-                let flourSub: String? = result.levainBreakdown.map { lb in
-                    "\(viewModel.roundingMode.formatGrams(tf)) total − \(viewModel.roundingMode.formatGrams(lb.flourGrams)) levain flour"
-                }
+                let flourSub: String? = hasNetDeductions ? "\(viewModel.roundingMode.formatGrams(tf)) total − \(viewModel.roundingMode.formatGrams(tf - nf)) pre-mixed flour" : nil
                 FormulaTableRow(
-                    name: result.hasLevain ? "Net Flour (Final Mix)" : "Flour",
+                    name: hasNetDeductions ? "Net Flour (Final Mix)" : "Flour",
                     detail: flourSub,
                     grams: viewModel.roundingMode.formatGrams(nf),
                     percent: tf > 0 ? WeightRoundingMode.formatPercent((nf / tf) * 100) : "—",
@@ -955,13 +1538,10 @@ struct ContentView: View {
                 )
             }
 
-            // Net Water
-            if let nw = result.netWater?.value, let tw = result.totalWater?.value {
-                let waterSub: String? = result.levainBreakdown.map { lb in
-                    "\(viewModel.roundingMode.formatGrams(tw)) total − \(viewModel.roundingMode.formatGrams(lb.waterGrams)) levain water"
-                }
+            if let nw = result.netWater?.value, let tw = result.totalWater?.value, (tw > 0.0001 || !result.hasLiquidBearingEnrichments) {
+                let waterSub: String? = hasNetDeductions ? "\(viewModel.roundingMode.formatGrams(tw)) total − \(viewModel.roundingMode.formatGrams(tw - nw)) pre-mixed water" : nil
                 FormulaTableRow(
-                    name: result.hasLevain ? "Net Water (Final Mix)" : "Water",
+                    name: hasNetDeductions ? "Net Water (Final Mix)" : "Water",
                     detail: waterSub,
                     grams: viewModel.roundingMode.formatGrams(nw),
                     percent: tf > 0 ? WeightRoundingMode.formatPercent((nw / tf) * 100) : "—",
@@ -969,10 +1549,9 @@ struct ContentView: View {
                 )
             }
 
-            // Levain
             if let lb = result.levainBreakdown {
                 FormulaTableRow(
-                    name: "Ripe Levain (\(WeightRoundingMode.formatPercent(lb.hydrationPercent)) hydr.)",
+                    name: "Ripe \(result.prefermentType.shortName) (\(WeightRoundingMode.formatPercent(lb.hydrationPercent)) hydr.)",
                     detail: "Contains \(viewModel.roundingMode.formatGrams(lb.flourGrams)) flour + \(viewModel.roundingMode.formatGrams(lb.waterGrams)) water",
                     grams: viewModel.roundingMode.formatGrams(lb.totalGrams),
                     percent: WeightRoundingMode.formatPercent(lb.levainPercent),
@@ -980,18 +1559,74 @@ struct ContentView: View {
                 )
             }
 
-            // Yeast
+            if let scald = result.scaldBreakdown, scald.isSubtractedFromNetMix {
+                FormulaTableRow(
+                    name: "Cooled \(scald.label) (\(scald.kind.shortName))",
+                    detail: "Contains \(viewModel.roundingMode.formatGrams(scald.dryGrams)) flour + \(viewModel.roundingMode.formatGrams(scald.liquidGrams)) water",
+                    grams: viewModel.roundingMode.formatGrams(scald.totalGrams),
+                    percent: WeightRoundingMode.formatPercent(scald.dryPercentOfTotalFlour + scald.liquidPercentOfTotalFlour),
+                    isEmphasized: true
+                )
+            }
+
+            if let d = result.dairyGrams?.value, d > 0.0001 {
+                FormulaTableRow(
+                    name: result.dairyKind.displayName,
+                    detail: result.dairyKind.waterContentFraction > 0 ? "Contributes \(viewModel.roundingMode.formatGrams(d * result.dairyKind.waterContentFraction)) liquid water" : nil,
+                    grams: viewModel.roundingMode.formatGrams(d),
+                    percent: result.dairyPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
+                    isEmphasized: true
+                )
+            }
+
+            if let e = result.eggGrams?.value, e > 0.0001 {
+                let approxUnits = e / result.eggKind.approxGramsPerUnit
+                FormulaTableRow(
+                    name: result.eggKind.displayName,
+                    detail: String(format: "≈ %.1f %@ · contributes %@", approxUnits, result.eggKind == .wholeEgg ? "large eggs" : "yolks", viewModel.roundingMode.formatGrams(e * result.eggKind.waterContentFraction)),
+                    grams: viewModel.roundingMode.formatGrams(e),
+                    percent: result.eggPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
+                    isEmphasized: true
+                )
+            }
+
+            if let f = result.fatGrams?.value, f > 0.0001 {
+                let fatCue: String? = (result.breadStyle == .enrichedAndBrioche && result.fatKind == .butter)
+                    ? "Incorporate cool pliable butter after gluten window forms"
+                    : (result.breadStyle == .focaccia ? "Fold / bassinage into dough after hydration" : nil)
+                FormulaTableRow(
+                    name: result.fatKind.displayName,
+                    detail: fatCue,
+                    grams: viewModel.roundingMode.formatGrams(f),
+                    percent: result.fatPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
+                    isEmphasized: false
+                )
+            }
+
+            if let sw = result.sweetenerGrams?.value, sw > 0.0001 {
+                FormulaTableRow(
+                    name: result.sweetenerKind.displayName,
+                    detail: nil,
+                    grams: viewModel.roundingMode.formatGrams(sw, isMicroIngredient: result.sweetenerKind.isMicroIngredient),
+                    percent: result.sweetenerPercent.map { WeightRoundingMode.formatPercent($0.value, isMicroIngredient: result.sweetenerKind.isMicroIngredient) } ?? "—",
+                    isEmphasized: false
+                )
+            }
+
             if let y = result.yeastGrams?.value, y > 0.0001 {
+                let netYeastNote: String? = result.prefermentYeastGrams.map { py in
+                    let finalMixY = max(0, y - py)
+                    return "\(viewModel.roundingMode.formatGrams(py, isMicroIngredient: true)) in \(result.prefermentType.shortName.lowercased()) + \(viewModel.roundingMode.formatGrams(finalMixY, isMicroIngredient: true)) in final mix"
+                }
                 FormulaTableRow(
                     name: "Yeast (\(result.yeastType.shortName))",
-                    detail: nil,
+                    detail: netYeastNote,
                     grams: viewModel.roundingMode.formatGrams(y, isMicroIngredient: true),
                     percent: result.yeastPercent.map { WeightRoundingMode.formatPercent($0.value, isMicroIngredient: true) } ?? "—",
                     isEmphasized: false
                 )
             }
 
-            // Salt
             if let s = result.saltGrams?.value, s > 0.0001 {
                 FormulaTableRow(
                     name: "Salt",
@@ -1004,14 +1639,14 @@ struct ContentView: View {
 
             Divider()
 
-            // Total Dough Row
+            // Base Dough Row
             if let total = result.totalDoughWeight?.value {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Total Dough Weight")
+                        Text(result.hasInclusions || (result.scaldBreakdown?.isSubtractedFromNetMix == false) ? "Base Dough Weight" : "Total Dough Weight")
                             .font(.body.weight(.bold))
                         if let count = viewModel.loafCount, count > 1 {
-                            Text("Yields \(count) loaves at \(viewModel.roundingMode.formatGrams(total / Double(count))) each")
+                            Text("Yields \(count) \(template.unitLabel(for: count)) at \(viewModel.roundingMode.formatGrams(total / Double(count))) each")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -1028,18 +1663,58 @@ struct ContentView: View {
                         .frame(width: 106, alignment: .trailing)
                 }
             }
+
+            // Optional Folded-In Inclusions & Non-Flour Seed Soakers
+            if result.hasInclusions || (result.scaldBreakdown?.isSubtractedFromNetMix == false) {
+                Divider()
+                if let soaker = result.scaldBreakdown, !soaker.isSubtractedFromNetMix {
+                    FormulaTableRow(
+                        name: "\(soaker.label) (Soaked)",
+                        detail: "\(viewModel.roundingMode.formatGrams(soaker.dryGrams)) dry + \(viewModel.roundingMode.formatGrams(soaker.liquidGrams)) soaking water",
+                        grams: viewModel.roundingMode.formatGrams(soaker.totalGrams),
+                        percent: WeightRoundingMode.formatPercent(soaker.dryPercentOfTotalFlour),
+                        isEmphasized: false
+                    )
+                }
+                ForEach(result.solvedInclusions) { incl in
+                    FormulaTableRow(
+                        name: "Inclusion: \(incl.name)",
+                        detail: nil,
+                        grams: viewModel.roundingMode.formatGrams(incl.grams),
+                        percent: WeightRoundingMode.formatPercent(incl.percent),
+                        isEmphasized: false
+                    )
+                }
+                if let grandTotal = result.totalBatchWeightWithInclusions {
+                    HStack {
+                        Text("Total Batch (Incl. Mix-Ins)")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(Color.bakeryTeal)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(viewModel.roundingMode.formatGrams(grandTotal))
+                            .font(.subheadline.monospacedDigit().weight(.bold))
+                            .foregroundStyle(Color.bakeryTeal)
+                            .frame(width: 96, alignment: .trailing)
+                        Text("—")
+                            .font(.subheadline)
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 106, alignment: .trailing)
+                    }
+                }
+            }
         }
         .padding(16)
         .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.bakeryAmber.opacity(0.35), lineWidth: 1.2))
     }
 
-    private func levainBreakdownCard(levain: LevainBreakdown) -> some View {
+    private func levainBreakdownCard(levain: LevainBreakdown, result: SolvedRecipe) -> some View {
         let flourRatio = levain.totalGrams > 0 ? levain.flourGrams / levain.totalGrams : 0.5
+        let prefName = result.prefermentType.displayName.uppercased()
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("LEVAIN / PREFERMENT BREAKDOWN")
+                Text("\(prefName) BREAKDOWN")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1048,7 +1723,6 @@ struct ContentView: View {
                     .foregroundStyle(Color.bakeryTeal)
             }
 
-            // Visual proportion bar
             GeometryReader { geo in
                 HStack(spacing: 2) {
                     RoundedRectangle(cornerRadius: 4)
@@ -1065,7 +1739,7 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Circle().fill(Color.bakeryWheat).frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Flour in Levain")
+                        Text("Flour in \(result.prefermentType.shortName)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Text(viewModel.roundingMode.formatGrams(levain.flourGrams))
@@ -1076,7 +1750,7 @@ struct ContentView: View {
                 HStack(spacing: 6) {
                     Circle().fill(Color.bakeryTeal).frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Water in Levain")
+                        Text("Water in \(result.prefermentType.shortName)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Text(viewModel.roundingMode.formatGrams(levain.waterGrams))
@@ -1084,10 +1758,20 @@ struct ContentView: View {
                     }
                 }
 
+                if let py = result.prefermentYeastGrams {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Pref. Yeast")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(viewModel.roundingMode.formatGrams(py, isMicroIngredient: true))
+                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                    }
+                }
+
                 Spacer()
 
                 VStack(alignment: .trailing, spacing: 1) {
-                    Text("Total Levain")
+                    Text("Total \(result.prefermentType.shortName)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Text(viewModel.roundingMode.formatGrams(levain.totalGrams))
@@ -1098,6 +1782,73 @@ struct ContentView: View {
         .padding(16)
         .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.subtleBorder.opacity(0.6), lineWidth: 1))
+    }
+
+    private func scaldBreakdownCard(scald: ScaldOrSoakerBreakdown) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(scald.label.uppercased()) (\(scald.kind.displayName.uppercased()))")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Color.bakeryTeal)
+                Spacer()
+                Text(scald.isSubtractedFromNetMix ? "Part of 100% Total Flour" : "External Grain Soaker")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(scald.isSubtractedFromNetMix ? "Flour" : "Dry Grains / Seeds")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text("\(viewModel.roundingMode.formatGrams(scald.dryGrams)) (\(WeightRoundingMode.formatPercent(scald.dryPercentOfTotalFlour)))")
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Hot / Boiling Liquid")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(viewModel.roundingMode.formatGrams(scald.liquidGrams))
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text("Total \(scald.kind.shortName)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(viewModel.roundingMode.formatGrams(scald.totalGrams))
+                        .font(.subheadline.monospacedDigit().weight(.bold))
+                }
+            }
+        }
+        .padding(14)
+        .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.bakeryTeal.opacity(0.32), lineWidth: 1))
+    }
+
+    private func finishingSummaryCard(items: [FinishingSpecItem]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("BENCH FINISHING / BRINE / BATH / TOPPINGS")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.bakeryAmber)
+
+            ForEach(items) { item in
+                if !item.name.isEmpty || !item.amountDescription.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(item.name.isEmpty ? "Finishing" : item.name)
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Text(item.amountDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.bakeryAmber.opacity(0.28), lineWidth: 1))
     }
 
     private func masterFormulaCard(result: SolvedRecipe) -> some View {
@@ -1126,7 +1877,7 @@ struct ContentView: View {
             Divider()
 
             FormulaTableRow(
-                name: "Total Flour (Net + Levain Flour)",
+                name: result.hasLevain ? "Total Flour (Net + \(result.prefermentType.shortName) Flour)" : "Total Flour",
                 detail: nil,
                 grams: result.totalFlour.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—",
                 percent: "100%",
@@ -1134,12 +1885,52 @@ struct ContentView: View {
             )
 
             FormulaTableRow(
-                name: "Total Water (Net + Levain Water)",
-                detail: nil,
+                name: result.hasLevain ? "Total Water (Net + \(result.prefermentType.shortName) Water)" : "Total Water",
+                detail: result.hasLiquidBearingEnrichments ? result.effectiveLiquidHydrationPercent.map { "Effective Liquid Hydration: \(WeightRoundingMode.formatPercent($0))" } : nil,
                 grams: result.totalWater.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—",
                 percent: result.trueHydrationPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
                 isEmphasized: false
             )
+
+            if result.hasDairy {
+                FormulaTableRow(
+                    name: result.dairyKind.displayName,
+                    detail: nil,
+                    grams: result.dairyGrams.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—",
+                    percent: result.dairyPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
+                    isEmphasized: false
+                )
+            }
+
+            if result.hasEggs {
+                FormulaTableRow(
+                    name: result.eggKind.displayName,
+                    detail: nil,
+                    grams: result.eggGrams.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—",
+                    percent: result.eggPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
+                    isEmphasized: false
+                )
+            }
+
+            if result.hasFat {
+                FormulaTableRow(
+                    name: result.fatKind.displayName,
+                    detail: nil,
+                    grams: result.fatGrams.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—",
+                    percent: result.fatPercent.map { WeightRoundingMode.formatPercent($0.value) } ?? "—",
+                    isEmphasized: false
+                )
+            }
+
+            if result.hasSweetener {
+                FormulaTableRow(
+                    name: result.sweetenerKind.displayName,
+                    detail: nil,
+                    grams: result.sweetenerGrams.map { viewModel.roundingMode.formatGrams($0.value, isMicroIngredient: result.sweetenerKind.isMicroIngredient) } ?? "—",
+                    percent: result.sweetenerPercent.map { WeightRoundingMode.formatPercent($0.value, isMicroIngredient: result.sweetenerKind.isMicroIngredient) } ?? "—",
+                    isEmphasized: false
+                )
+            }
 
             if result.hasYeast {
                 FormulaTableRow(
@@ -1164,7 +1955,7 @@ struct ContentView: View {
             Divider()
 
             HStack {
-                Text("Total Formula Mass")
+                Text("Total Base Dough Mass")
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(result.totalDoughWeight.map { viewModel.roundingMode.formatGrams($0.value) } ?? "—")
@@ -1177,7 +1968,7 @@ struct ContentView: View {
             }
 
             if result.hasLevain {
-                Text("Note: Levain (\(WeightRoundingMode.formatPercent(result.levainPercent?.value ?? 0)) of flour, \(WeightRoundingMode.formatPercent(result.prefermentedFlourPercent ?? 0)) PFF) is already distributed into Total Flour and Total Water and is not double-counted in Total Formula Mass.")
+                Text("Note: \(result.prefermentType.displayName) (\(WeightRoundingMode.formatPercent(result.levainPercent?.value ?? 0)) of flour, \(WeightRoundingMode.formatPercent(result.prefermentedFlourPercent ?? 0)) PFF) is already distributed into Total Flour and Total Water and is not double-counted.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
