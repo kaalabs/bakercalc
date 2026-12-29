@@ -1,10 +1,11 @@
 import Foundation
 
-/// Canonical identifier for BakerCalc's 10 built-in Bread-Style Templates.
+/// Canonical identifier for BakerCalc's 11 built-in Bread-Style Templates.
 public enum BreadStyleID: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
     case sourdoughBread = "sourdough_bread"
     case regularBread = "regular_bread"
-    case pizza = "pizza"
+    case sourdoughPizza = "sourdough_pizza"
+    case regularPizza = "regular_pizza"
     case focaccia = "focaccia"
     case baguetteAndCiabatta = "baguette_ciabatta"
     case enrichedAndBrioche = "enriched_brioche"
@@ -15,12 +16,32 @@ public enum BreadStyleID: String, CaseIterable, Identifiable, Codable, Hashable,
 
     public var id: String { rawValue }
 
+    /// Backward-compatible decoder that maps legacy `"pizza"` JSON values cleanly to `.regularPizza`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if let exact = BreadStyleID(rawValue: raw) {
+            self = exact
+            return
+        }
+        if raw == "pizza" {
+            self = .regularPizza
+            return
+        }
+        if let parsed = BreadStyleID.parse(raw) {
+            self = parsed
+            return
+        }
+        throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown BreadStyleID: \(raw)")
+    }
+
     /// Quick-access default preferment when constructing a `RecipeInput` with this style.
     public var defaultPrefermentTypeForInit: PrefermentType {
         switch self {
         case .sourdoughBread: return .sourdoughLevain
         case .regularBread: return .straightDough
-        case .pizza: return .straightDough
+        case .sourdoughPizza: return .sourdoughLevain
+        case .regularPizza: return .straightDough
         case .focaccia: return .straightDough
         case .baguetteAndCiabatta: return .poolish
         case .enrichedAndBrioche: return .straightDough
@@ -33,7 +54,7 @@ public enum BreadStyleID: String, CaseIterable, Identifiable, Codable, Hashable,
 
     public var defaultFatKindForInit: FatKind {
         switch self {
-        case .pizza, .focaccia, .sourdoughBread, .baguetteAndCiabatta:
+        case .sourdoughPizza, .regularPizza, .focaccia, .sourdoughBread, .baguetteAndCiabatta:
             return .oliveOil
         case .enrichedAndBrioche, .panAndSandwich, .regularBread, .bagelsAndPretzels, .ryeAndWholeGrain:
             return .butter
@@ -97,8 +118,11 @@ public enum BreadStyleID: String, CaseIterable, Identifiable, Codable, Hashable,
             .replacingOccurrences(of: " ", with: "_")
         guard !clean.isEmpty else { return nil }
         if let exact = BreadStyleID(rawValue: clean) { return exact }
-        if clean.contains("pizza") || clean.contains("neapolitan") || clean.contains("teglia") || clean.contains("detroit") {
-            return .pizza
+        if clean.contains("pizza") || clean.contains("neapolitan") || clean.contains("teglia") || clean.contains("detroit") || clean.contains("canotto") {
+            if clean.contains("sourdough") || clean.contains("levain") || clean.contains("lievito") || clean.contains("madre") || clean.contains("wild") {
+                return .sourdoughPizza
+            }
+            return .regularPizza
         }
         if clean.contains("focaccia") || clean.contains("schiacciata") {
             return .focaccia
@@ -339,7 +363,7 @@ public struct BreadStyleTemplate: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Central registry of all 10 built-in BakerCalc Bread-Style Templates.
+/// Central registry of all 11 built-in BakerCalc Bread-Style Templates.
 public enum BreadStyleRegistry {
 
     public static func template(for id: BreadStyleID) -> BreadStyleTemplate {
@@ -349,7 +373,8 @@ public enum BreadStyleRegistry {
     public static let allTemplates: [BreadStyleTemplate] = [
         sourdoughBreadTemplate,
         regularBreadTemplate,
-        pizzaTemplate,
+        sourdoughPizzaTemplate,
+        regularPizzaTemplate,
         focacciaTemplate,
         baguetteAndCiabattaTemplate,
         enrichedAndBriocheTemplate,
@@ -615,14 +640,191 @@ public enum BreadStyleRegistry {
         ]
     )
 
-    // MARK: - 3. Pizza
+    // MARK: - 3. Sourdough Pizza
 
-    private static let pizzaTemplate = BreadStyleTemplate(
-        id: .pizza,
-        displayName: "Pizza",
-        shortName: "Pizza",
-        tagline: "Neapolitan, NY style, Roman Teglia & Detroit pan doughs with ball/diameter scaling",
-        highlightSummary: "60–80% hydr · Dough balls & Ø cm · Cold maturation · High-heat deck",
+    private static let sourdoughPizzaTemplate = BreadStyleTemplate(
+        id: .sourdoughPizza,
+        displayName: "Sourdough Pizza",
+        shortName: "Sourdough Pizza",
+        tagline: "Naturally leavened Neapolitan, Canotto & Roman Teglia pizza powered by active levain",
+        highlightSummary: "62–80% hydr · Levain 10–25% · Dough balls & Ø cm · Wild-ferment cornicione",
+        systemImage: "flame.circle.fill",
+        printFormulaHeader: "SOURDOUGH PIZZA FORMULA",
+        unitLabelSingular: "dough ball",
+        unitLabelPlural: "dough balls",
+        primarySlots: [.preferment, .salt, .fat],
+        optionalSlots: [.yeast, .sweetener, .finishing],
+        defaultPrefermentType: .sourdoughLevain,
+        supportedPrefermentTypes: [.sourdoughLevain, .straightDough],
+        defaultFatKind: .oliveOil,
+        fatQuickPercents: [0, 2, 3, 5],
+        defaultSweetenerKind: .sugar,
+        sweetenerQuickPercents: [1, 2],
+        defaultEggKind: .wholeEgg,
+        defaultDairyKind: .wholeMilk,
+        defaultScaldKind: nil,
+        defaultSaltQuickPercent: 2.6,
+        defaultGeometryMode: .pizzaRound,
+        supportedGeometryModes: [.pizzaRound, .pizzaPan, .pieceCount],
+        defaultGeometrySpec: BatchGeometrySpec(mode: .pizzaRound, unitCount: 4, targetPieceWeightGrams: 260, diameterCm: 30, densityFactor: 0.37, wasteMarginPercent: 2.0),
+        defaultEquipment: StyleEquipmentDefaults(
+            proofingVessel: "Covered dough ball proofing box",
+            bakingSetup: "Baking steel 290°C + broiler (or pizza oven 450°C deck)",
+            defaultGeometrySpec: BatchGeometrySpec(mode: .pizzaRound, unitCount: 4, targetPieceWeightGrams: 260, diameterCm: 30, densityFactor: 0.37, wasteMarginPercent: 2.0)
+        ),
+        advisoryProfile: BreadStyleAdvisoryProfile(
+            hydrationRange: 58...85,
+            useEffectiveLiquidHydration: true,
+            saltRange: 2.0...3.2,
+            maxPFFPercent: 30,
+            instantYeastRange: 0.02...0.5,
+            lowHydrationHint: "Below 58% hydration makes sourdough pizza stiff to hand-stretch and slows wild levain expansion.",
+            highHydrationHint: "Above 85% hydration is ultra-wet (Roman Teglia/Pala); requires strong W 320+ flour and young, low-acid levain.",
+            saltRangeHint: "Sourdough pizza doughs perform best at 2.2% – 3.0% salt to strengthen gluten against wild-ferment acidity."
+        ),
+        metadataChips: BreadStyleMetadataChips(
+            ambientTempPresets: ["19°C", "21°C", "23°C", "25°C"],
+            coldRetardTempPresets: ["3°C", "4°C", "5°C", "6°C"],
+            waterTempPresets: ["18°C", "22°C", "26°C", "30°C"],
+            proofingVessels: ["Dough proofing box", "Individual oiled round tubs", "30×40 cm blue-steel teglia pan"],
+            bakingSetups: [
+                "Pizza oven 450°C deck (60–90 sec)",
+                "Home oven 290°C baking steel + top broiler (4–5 min)",
+                "Home oven 250°C baking stone (6–7 min)",
+                "30×40 cm pan on bottom steel 250°C (12–15 min)"
+            ],
+            flourExamples: [
+                "90% Molino Caputo Nuvola / Cuoco Tipo 00 / 10% Tipo 1 (W 290+)",
+                "85% Caputo Pizzeria Tipo 00 / 15% stone-milled whole wheat",
+                "90% strong bread flour (W 300+) / 10% semolina rimacinata"
+            ],
+            prefermentStates: [
+                "Young sweet levain @ 2.5× peak (low acid)",
+                "Stiff 60% pasta madre / lievito madre @ peak",
+                "100% liquid levain 1:2:2 @ 5h (24°C)"
+            ],
+            targetCrumbs: ["Airy honeycomb cornicione", "Tall puffy canotto rim", "Open blistered Roman teglia"],
+            targetCrusts: ["Leopard-spotted & tender", "Crisp charred undercarriage", "Blistered airy pan crust"],
+            flavorProfiles: ["Mild sweet wild-ferment", "Complex 24–48h cold retard", "Lactic wheat & toasted char"],
+            scheduleConstraints: ["24h cold ferment (recommended)", "48h cold retard (strong W 310+ flour)", "Same-day 10h room ferment"]
+        ),
+        defaultPhases: ["Levain Build", "Autolyse & Mix", "Bulk Fermentation", "Ball & Box (Staglio)", "Cold Maturation", "Room-Temp Temper", "Stretch, Top & Bake"],
+        phaseSkeleton: [
+            BakingProcessStep(phase: "Levain Build", instruction: "Refresh levain 1:2:2 (or stiff 60% pasta madre) 4–5h before mixing so it is domed, sweet-smelling, and low in acetic acid."),
+            BakingProcessStep(phase: "Autolyse & Mix", instruction: "Autolyse flour and water 30–45 min; incorporate ripe levain, then salt (and optional oil) until smooth (target FDT 24–25°C)."),
+            BakingProcessStep(phase: "Bulk Fermentation", instruction: "Ferment 3–4h at 22–24°C with 2–3 gentle coil folds spaced 35 min apart until 30–40% risen and airy."),
+            BakingProcessStep(phase: "Ball & Box (Staglio)", instruction: "Divide into equal tight dough balls and arrange spaced in a lightly oiled covered proofing box."),
+            BakingProcessStep(phase: "Cold Maturation", instruction: "Cold retard 18–36h at 4°C (use strong W 290+ flour so acidity doesn't weaken gluten)."),
+            BakingProcessStep(phase: "Room-Temp Temper", instruction: "Temper dough balls 3.5–4.5h at 21–22°C until relaxed, pillowy, and ~19–20°C inside."),
+            BakingProcessStep(phase: "Stretch, Top & Bake", instruction: "Hand-stretch on semolina leaving the cornicione untouched, top lightly, and bake 75–90 sec @ 450°C deck (or 4–5 min @ 290°C steel + broiler).")
+        ],
+        styleMetricLabel: "DECK / STONE",
+        styleMetricPlaceholder: "e.g. 430°C",
+        evaluationDimensions: [
+            BreadStyleEvaluationDimension(id: "cornicione", title: "CORNICIONE / RIM", options: ["Airy Honeycomb", "Even & Puffy", "Dense / Flat", "Over-Puffed / Hollow"], printOptions: ["Dense", "Airy", "Honeycomb"]),
+            BreadStyleEvaluationDimension(id: "undercarriage", title: "UNDERCARRIAGE & CHAR", options: ["Leopard-Spotted", "Crisp Golden", "Pale / Floppy", "Scorched Base"], printOptions: ["Pale", "Crisp", "Leopard"]),
+            BreadStyleEvaluationDimension(id: "extensibility", title: "STRETCH & ACIDITY", options: ["Effortless & Mild", "Tight / Snap-Back", "Tearing / Over-Acidic", "Tangy & Balanced"], printOptions: ["Tight", "Balanced", "Acid-Torn"])
+        ],
+        photoKindLabels: [
+            .crumbCrossSection: "Cornicione Cross-Section",
+            .crustAndScore: "Top & Leoparding",
+            .wholeLoaf: "Undercarriage / Base",
+            .doughInProcess: "Dough Balls in Box"
+        ],
+        starterPresets: [
+            BreadStyleStarterPreset(
+                id: "sourdough-pizza-neapolitan-66",
+                style: .sourdoughPizza,
+                name: "Neapolitan Sourdough Pizza (66% · 15% Levain)",
+                tagline: "4 × 260 g balls (Ø 30 cm) · 66% hydr · 15% levain @ 100% · 2.6% salt",
+                input: RecipeInput(
+                    waterPercent: 66,
+                    levainPercent: 15,
+                    levainHydration: 100,
+                    saltPercent: 2.6,
+                    targetDoughWeight: 1061,
+                    breadStyle: .sourdoughPizza,
+                    prefermentType: .sourdoughLevain,
+                    finishingItems: [
+                        FinishingSpecItem(name: "Crushed San Marzano Sauce", amountDescription: "~75 g per pizza (300 g total)"),
+                        FinishingSpecItem(name: "Fior di Latte Mozzarella", amountDescription: "~85 g per pizza (340 g total)")
+                    ],
+                    geometrySpec: BatchGeometrySpec(mode: .pizzaRound, unitCount: 4, targetPieceWeightGrams: 260, diameterCm: 30, densityFactor: 0.37, wasteMarginPercent: 2.0)
+                ),
+                loafCount: 4,
+                notes: BakingProcessStep.formatAsPlainText([
+                    BakingProcessStep(phase: "Levain Build", instruction: "Build 100% liquid levain 1:2:2 for 4–5h at 24°C until domed, aromatic, and sweet (avoid over-ripe acidity)."),
+                    BakingProcessStep(phase: "Autolyse & Mix", instruction: "Autolyse Tipo 00/Tipo 1 flour and 24°C water 30 min; mix in 15% ripe levain and 2.6% salt until smooth (FDT 24°C)."),
+                    BakingProcessStep(phase: "Bulk Fermentation", instruction: "Bulk 3.5h at 22–23°C with 3 coil folds at 30, 60, and 90 min until ~35% risen."),
+                    BakingProcessStep(phase: "Ball & Box (Staglio)", instruction: "Divide into 4 × 260 g tight smooth balls and place in lightly oiled proofing box."),
+                    BakingProcessStep(phase: "Cold Maturation", instruction: "Cold retard 24h at 4°C."),
+                    BakingProcessStep(phase: "Room-Temp Temper", instruction: "Temper at 22°C for 4h until puffy and easily extensible."),
+                    BakingProcessStep(phase: "Stretch, Top & Bake", instruction: "Stretch gently to Ø 30 cm, top lightly, bake 75–90 sec at 450°C deck (or 4 min on 290°C baking steel + broiler).")
+                ]),
+                metadataDefaults: BakingContext(levainState: "Young sweet levain @ 2.5× peak (low acid)", targetCrumb: "Airy honeycomb cornicione", targetCrust: "Leopard-spotted & tender", flavorProfile: "Mild sweet wild-ferment", scheduleConstraints: "24h cold ferment (recommended)")
+            ),
+            BreadStyleStarterPreset(
+                id: "sourdough-pizza-canotto-72",
+                style: .sourdoughPizza,
+                name: "Contemporary Canotto Sourdough (72% · Stiff Levain)",
+                tagline: "4 × 275 g balls (Ø 30 cm) · 72% hydr · 18% stiff levain @ 60% · Tall airy rim",
+                input: RecipeInput(
+                    waterPercent: 72,
+                    levainPercent: 18,
+                    levainHydration: 60,
+                    saltPercent: 2.6,
+                    targetDoughWeight: 1122,
+                    breadStyle: .sourdoughPizza,
+                    prefermentType: .sourdoughLevain,
+                    geometrySpec: BatchGeometrySpec(mode: .pizzaRound, unitCount: 4, targetPieceWeightGrams: 275, diameterCm: 30, densityFactor: 0.39, wasteMarginPercent: 2.0)
+                ),
+                loafCount: 4,
+                notes: BakingProcessStep.formatAsPlainText([
+                    BakingProcessStep(phase: "Stiff Levain Build", instruction: "Refresh 60% hydration stiff levain (pasta madre style) 4–5h at 26°C until tripled for lactic sweetness and maximum oven spring."),
+                    BakingProcessStep(phase: "Bassinage Mix", instruction: "Mix strong Tipo 00 (W 300+) with 65% cool water and stiff levain; slowly bassinage remaining 7% water with 2.6% salt until silky (FDT 24°C)."),
+                    BakingProcessStep(phase: "Bulk & Coil Folds", instruction: "Bulk 3h at 23°C with 3 gentle coil folds spaced 35 min apart."),
+                    BakingProcessStep(phase: "Ball & Cold Maturation", instruction: "Divide into 4 × 275 g tight balls; cold retard 24–36h at 4°C."),
+                    BakingProcessStep(phase: "Temper & Bake", instruction: "Temper 4h at 22°C; push gas carefully into a wide outer rim and bake 80–90 sec at 440°C deck.")
+                ]),
+                metadataDefaults: BakingContext(levainState: "Stiff 60% pasta madre / lievito madre @ peak", targetCrumb: "Tall puffy canotto rim", targetCrust: "Leopard-spotted & tender", flavorProfile: "Lactic wheat & toasted char", scheduleConstraints: "24h cold ferment (recommended)")
+            ),
+            BreadStyleStarterPreset(
+                id: "sourdough-pizza-teglia-78",
+                style: .sourdoughPizza,
+                name: "Sourdough Roman Teglia (78% · 30×40 cm)",
+                tagline: "1 × 30×40 cm pan (~700 g) · 78% hydr · 15% levain · 3% EVOO",
+                input: RecipeInput(
+                    waterPercent: 78,
+                    levainPercent: 15,
+                    levainHydration: 100,
+                    saltPercent: 2.5,
+                    targetDoughWeight: 700,
+                    breadStyle: .sourdoughPizza,
+                    prefermentType: .sourdoughLevain,
+                    fatPercent: 3.0,
+                    fatKind: .oliveOil,
+                    geometrySpec: BatchGeometrySpec(mode: .pizzaPan, unitCount: 1, lengthCm: 40, widthCm: 30, densityFactor: 0.58)
+                ),
+                loafCount: 1,
+                notes: BakingProcessStep.formatAsPlainText([
+                    BakingProcessStep(phase: "Levain & Bassinage Mix", instruction: "Mix strong W 310+ flour with 70% cool water and 15% young ripe levain; bassinage remaining 8% water, 2.5% salt, then drizzle 3% EVOO."),
+                    BakingProcessStep(phase: "Bulk & Cold Retard", instruction: "Perform 3 coil folds over 2.5h at 23°C, then cold mature 24h at 4°C."),
+                    BakingProcessStep(phase: "Staglio & Temper", instruction: "Fold gently into a tight rectangle 4–5h before baking and proof at 22°C until doubled and airy."),
+                    BakingProcessStep(phase: "Pan Stretch & Bake", instruction: "Press gently into oiled 30×40 cm pan, par-bake 10 min on bottom steel at 250°C with tomato, then 4 min mid-rack with mozzarella.")
+                ]),
+                metadataDefaults: BakingContext(proofingVessel: "30×40 cm blue-steel teglia pan", bakingSetup: "30×40 cm pan on bottom steel 250°C (12–15 min)", targetCrumb: "Open blistered Roman teglia", targetCrust: "Blistered airy pan crust")
+            )
+        ]
+    )
+
+    // MARK: - 4. Regular Pizza
+
+    private static let regularPizzaTemplate = BreadStyleTemplate(
+        id: .regularPizza,
+        displayName: "Regular Pizza",
+        shortName: "Regular Pizza",
+        tagline: "Yeast, Biga & Poolish Neapolitan, NY style & Roman Teglia doughs with ball/pan scaling",
+        highlightSummary: "60–80% hydr · Yeast / Biga / Poolish · Dough balls & Ø cm · Cold maturation",
         systemImage: "triangle.circle.fill",
         printFormulaHeader: "PIZZA DOUGH FORMULA",
         unitLabelSingular: "dough ball",
@@ -630,7 +832,7 @@ public enum BreadStyleRegistry {
         primarySlots: [.yeast, .salt, .fat],
         optionalSlots: [.preferment, .sweetener, .finishing],
         defaultPrefermentType: .straightDough,
-        supportedPrefermentTypes: [.straightDough, .biga, .poolish, .sourdoughLevain],
+        supportedPrefermentTypes: [.straightDough, .biga, .poolish, .pateFermentee],
         defaultFatKind: .oliveOil,
         fatQuickPercents: [0, 2, 3, 5],
         defaultSweetenerKind: .sugar,
@@ -673,7 +875,7 @@ public enum BreadStyleRegistry {
                 "100% Caputo Nuvola Super / Cuoco Tipo 00 (W 300+)",
                 "90% strong bread flour / 10% semolina rimacinata"
             ],
-            prefermentStates: ["Biga 16–24h @ 16–18°C", "Poolish 12–16h @ 4°C", "Ripe levain @ peak"],
+            prefermentStates: ["Biga 16–24h @ 16–18°C", "Poolish 12–16h @ 4°C", "Straight dough (no preferment)"],
             targetCrumbs: ["Airy honeycomb cornicione", "Thin crisp foldable base", "Tall open Roman teglia"],
             targetCrusts: ["Leopard-spotted & soft", "Crisp golden undercarriage", "Crunchy frico pan edge"],
             flavorProfiles: ["Complex 48–72h cold ferment", "Sweet wheat & charred aroma", "Biga fermented depth"],
@@ -704,7 +906,7 @@ public enum BreadStyleRegistry {
         starterPresets: [
             BreadStyleStarterPreset(
                 id: "pizza-neapolitan-65",
-                style: .pizza,
+                style: .regularPizza,
                 name: "Neapolitan Pizza (65% · 48h Cold)",
                 tagline: "4 × 260 g balls (Ø 30 cm) · 65% hydr · 2.8% salt · 0.15% IDY",
                 input: RecipeInput(
@@ -713,7 +915,7 @@ public enum BreadStyleRegistry {
                     yeastType: .instantDry,
                     saltPercent: 2.8,
                     targetDoughWeight: 1061,
-                    breadStyle: .pizza,
+                    breadStyle: .regularPizza,
                     prefermentType: .straightDough,
                     finishingItems: [
                         FinishingSpecItem(name: "Crushed San Marzano Sauce", amountDescription: "~75 g per pizza (300 g total)"),
@@ -734,7 +936,7 @@ public enum BreadStyleRegistry {
             ),
             BreadStyleStarterPreset(
                 id: "pizza-ny-style-63",
-                style: .pizza,
+                style: .regularPizza,
                 name: "New York Style Pizza (63% + Oil & Sugar)",
                 tagline: "3 × 340 g balls (Ø 35 cm) · 63% hydr · 2.5% EVOO · 1.5% sugar",
                 input: RecipeInput(
@@ -743,7 +945,7 @@ public enum BreadStyleRegistry {
                     yeastType: .instantDry,
                     saltPercent: 2.3,
                     targetDoughWeight: 1040,
-                    breadStyle: .pizza,
+                    breadStyle: .regularPizza,
                     prefermentType: .straightDough,
                     fatPercent: 2.5,
                     fatKind: .oliveOil,
@@ -762,7 +964,7 @@ public enum BreadStyleRegistry {
             ),
             BreadStyleStarterPreset(
                 id: "pizza-roman-teglia-80",
-                style: .pizza,
+                style: .regularPizza,
                 name: "Roman Pizza in Teglia (80% · 30×40 cm)",
                 tagline: "1 × 30×40 cm pan (~700 g) · 80% hydr · 3% EVOO · Airy crisp slab",
                 input: RecipeInput(
@@ -771,7 +973,7 @@ public enum BreadStyleRegistry {
                     yeastType: .instantDry,
                     saltPercent: 2.5,
                     targetDoughWeight: 700,
-                    breadStyle: .pizza,
+                    breadStyle: .regularPizza,
                     prefermentType: .straightDough,
                     fatPercent: 3.0,
                     fatKind: .oliveOil,

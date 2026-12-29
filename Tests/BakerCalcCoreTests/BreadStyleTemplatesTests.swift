@@ -12,9 +12,9 @@ struct BreadStyleTemplatesTests {
 
     // MARK: - 1. Registry Completeness & Starter Preset Mass Conservation
 
-    @Test("All 10 bread-style templates are registered and every starter preset solves cleanly with mass conservation")
+    @Test("All 11 bread-style templates are registered and every starter preset solves cleanly with mass conservation")
     func allTemplatesAndStarterPresetsSolveCleanly() {
-        #expect(BreadStyleRegistry.allTemplates.count == 10)
+        #expect(BreadStyleRegistry.allTemplates.count == 11)
         #expect(Set(BreadStyleRegistry.allTemplates.map(\.id)) == Set(BreadStyleID.allCases))
 
         for template in BreadStyleRegistry.allTemplates {
@@ -171,7 +171,7 @@ struct BreadStyleTemplatesTests {
             yeastPercent: 0.5,
             saltPercent: 2.5,
             targetDoughWeight: 1000,
-            breadStyle: .pizza,
+            breadStyle: .regularPizza,
             prefermentType: .straightDough,
             fatPercent: 3.0,
             fatKind: .oliveOil,
@@ -224,12 +224,19 @@ struct BreadStyleTemplatesTests {
         ))
         #expect(!focaccia.issues.contains(where: { $0.title.localizedCaseInsensitiveContains("hydration") }))
 
-        // 2.8% salt Neapolitan pizza: valid for pizza (no high-salt advisory)
+        // 2.8% salt Neapolitan pizza: valid for regularPizza & sourdoughPizza (no high-salt advisory)
         let pizza = BakerMathSolver.solve(RecipeInput(
             flourGrams: 500, waterPercent: 65, yeastPercent: 0.2, saltPercent: 2.8,
-            breadStyle: .pizza, prefermentType: .straightDough
+            breadStyle: .regularPizza, prefermentType: .straightDough
         ))
         #expect(!pizza.issues.contains(where: { $0.title.localizedCaseInsensitiveContains("salt") }))
+
+        let sourdoughPizza = BakerMathSolver.solve(RecipeInput(
+            flourGrams: 500, waterPercent: 66, levainPercent: 15, levainHydration: 100, saltPercent: 2.8,
+            breadStyle: .sourdoughPizza, prefermentType: .sourdoughLevain
+        ))
+        #expect(sourdoughPizza.status == .solved)
+        #expect(!sourdoughPizza.issues.contains(where: { $0.title.localizedCaseInsensitiveContains("salt") }))
 
         // 50% PFF rye Sauerteig: valid for ryeAndWholeGrain (no high-PFF warning)
         let rye = BakerMathSolver.solve(RecipeInput(
@@ -280,10 +287,44 @@ struct BreadStyleTemplatesTests {
         let decodedSourdough = try JSONDecoder().decode(RecipeInput.self, from: legacySourdoughJSON)
         #expect(decodedSourdough.breadStyle == .sourdoughBread)
         #expect(decodedSourdough.prefermentType == .sourdoughLevain)
+
+        // Legacy v0.9.0 "pizza" style migrates cleanly to regularPizza or sourdoughPizza based on levain
+        let legacyRegularPizzaJSON = """
+        {
+          "inputBasis": "Total Formula",
+          "flourGrams": 500,
+          "waterPercent": 65,
+          "yeastPercent": 0.15,
+          "yeastType": "Instant Dry (IDY)",
+          "levainHydration": 100,
+          "saltPercent": 2.8,
+          "breadStyle": "pizza",
+          "prefermentType": "none"
+        }
+        """.data(using: .utf8)!
+        let decodedRegularPizza = try JSONDecoder().decode(RecipeInput.self, from: legacyRegularPizzaJSON)
+        #expect(decodedRegularPizza.breadStyle == .regularPizza)
+
+        let legacySourdoughPizzaJSON = """
+        {
+          "inputBasis": "Total Formula",
+          "flourGrams": 500,
+          "waterPercent": 66,
+          "levainPercent": 15,
+          "levainHydration": 100,
+          "yeastType": "Instant Dry (IDY)",
+          "saltPercent": 2.6,
+          "breadStyle": "pizza",
+          "prefermentType": "sourdough_levain"
+        }
+        """.data(using: .utf8)!
+        let decodedSourdoughPizza = try JSONDecoder().decode(RecipeInput.self, from: legacySourdoughPizzaJSON)
+        #expect(decodedSourdoughPizza.breadStyle == .sourdoughPizza)
+        #expect(decodedSourdoughPizza.prefermentType == .sourdoughLevain)
     }
 
     @Test("Legacy KitchenEnvironmentProfile migrates cleanly into two-layer KitchenDefaultsProfile")
-    func legacyKitchenDefaultsMigration() {
+    func legacyKitchenDefaultsMigration() throws {
         let legacy = KitchenEnvironmentProfile(
             ambientTempC: "21°C",
             coldRetardTempC: "4°C",
@@ -297,8 +338,25 @@ struct BreadStyleTemplatesTests {
         #expect(migrated.savedEquipment(for: .sourdoughBread)?.proofingVessel == "9-inch oval banneton")
         // Other styles fall back to their curated template equipment defaults when requested
         var pizzaCtx = BakingContext()
-        migrated.apply(to: &pizzaCtx, for: .pizza, fallbackToTemplateDefaults: true)
-        #expect(pizzaCtx.bakingSetup == BreadStyleRegistry.template(for: .pizza).defaultEquipment.bakingSetup)
+        migrated.apply(to: &pizzaCtx, for: .regularPizza, fallbackToTemplateDefaults: true)
+        #expect(pizzaCtx.bakingSetup == BreadStyleRegistry.template(for: .regularPizza).defaultEquipment.bakingSetup)
+
+        // Legacy v0.9.0 "pizza" saved equipment migrates to both regularPizza and sourdoughPizza
+        let legacyKitchenJSON = """
+        {
+          "ambientTempC": "22°C",
+          "coldRetardTempC": "4°C",
+          "styleEquipment": {
+            "pizza": {
+              "proofingVessel": "Ooni Dough Box",
+              "bakingSetup": "Ooni Koda 16 @ 450°C"
+            }
+          }
+        }
+        """.data(using: .utf8)!
+        let decodedKitchen = try JSONDecoder().decode(KitchenDefaultsProfile.self, from: legacyKitchenJSON)
+        #expect(decodedKitchen.savedEquipment(for: .regularPizza)?.bakingSetup == "Ooni Koda 16 @ 450°C")
+        #expect(decodedKitchen.savedEquipment(for: .sourdoughPizza)?.bakingSetup == "Ooni Koda 16 @ 450°C")
     }
 
     @Test("BakingProcessTimeline parses seconds durations for pizza and flatbread bakes")
@@ -319,13 +377,16 @@ struct BreadStyleTemplatesTests {
 
     @Test("RecipeAuditPromptBuilder, BakerChatPromptBuilder, and BakeCoachingPromptBuilder inject active bread style")
     func aiPromptBuildersAreStyleAware() {
-        let pizzaStarter = BreadStyleRegistry.template(for: .pizza).starterPresets[0]
+        let pizzaStarter = BreadStyleRegistry.template(for: .sourdoughPizza).starterPresets[0]
         let solved = BakerMathSolver.solve(pizzaStarter.input)
         let context = BakingContext(ambientTempC: "22°C", coldRetardTempC: "4°C", bakingSetup: "Ooni Koda 16 @ 450°C")
 
-        let auditSys = RecipeAuditPromptBuilder.buildSystemInstruction(for: .pizza)
-        #expect(auditSys.localizedCaseInsensitiveContains("Pizza"))
-        #expect(auditSys.localizedCaseInsensitiveContains("AVPN") || auditSys.localizedCaseInsensitiveContains("cornicione"))
+        let auditSys = RecipeAuditPromptBuilder.buildSystemInstruction(for: .sourdoughPizza)
+        #expect(auditSys.localizedCaseInsensitiveContains("Sourdough Pizza"))
+        #expect(auditSys.localizedCaseInsensitiveContains("levain") || auditSys.localizedCaseInsensitiveContains("pasta madre"))
+
+        let regularPizzaAuditSys = RecipeAuditPromptBuilder.buildSystemInstruction(for: .regularPizza)
+        #expect(regularPizzaAuditSys.localizedCaseInsensitiveContains("AVPN") || regularPizzaAuditSys.localizedCaseInsensitiveContains("cornicione"))
 
         let auditUser = RecipeAuditPromptBuilder.buildUserPrompt(
             recipeName: pizzaStarter.name,
@@ -386,17 +447,17 @@ struct BreadStyleTemplatesTests {
                 category: .bakeFeedback,
                 title: "Ooni stone launch temp",
                 content: "Launch pizza at 425°C center stone to avoid charring rim.",
-                tags: ["style:pizza"],
+                tags: ["style:regular_pizza"],
                 importance: 3
             )
         ]
         let brief = AgentMemoryStore.default.buildPromptMemoryBrief(
             activeRecipeID: nil,
             activeFlourIDs: [],
-            activeBreadStyle: .pizza,
+            activeBreadStyle: .regularPizza,
             in: memories
         ) ?? ""
-        #expect(brief.contains("Relevant to Open Recipe, Flours & Pizza"))
+        #expect(brief.contains("Relevant to Open Recipe, Flours & Regular Pizza"))
         #expect(brief.contains("Ooni stone launch temp"))
     }
 
@@ -425,9 +486,9 @@ struct BreadStyleTemplatesTests {
         let prompt = FlourWebSearchPromptBuilder.buildUserPrompt(
             query: "Molino Caputo",
             mode: .millLineup,
-            activeBreadStyle: .pizza
+            activeBreadStyle: .sourdoughPizza
         )
         #expect(prompt.contains("Active BakerCalc Bread Style"))
-        #expect(prompt.contains("Pizza"))
+        #expect(prompt.contains("Sourdough Pizza"))
     }
 }

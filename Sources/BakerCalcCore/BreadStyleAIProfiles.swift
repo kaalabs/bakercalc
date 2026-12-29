@@ -39,7 +39,8 @@ public enum BreadStyleAIProfileRegistry {
     private static let profilesByStyle: [BreadStyleID: BreadStyleAIProfile] = [
         .sourdoughBread: sourdoughProfile,
         .regularBread: regularBreadProfile,
-        .pizza: pizzaProfile,
+        .sourdoughPizza: sourdoughPizzaProfile,
+        .regularPizza: regularPizzaProfile,
         .focaccia: focacciaProfile,
         .baguetteAndCiabatta: baguetteProfile,
         .enrichedAndBrioche: enrichedProfile,
@@ -89,10 +90,30 @@ public enum BreadStyleAIProfileRegistry {
         flourSearchStyleHint: "Versatile everyday bread flours (Type 550, French T55/T65, strong white bread flour W 220–290)."
     )
 
-    private static let pizzaProfile = BreadStyleAIProfile(
-        style: .pizza,
+    private static let sourdoughPizzaProfile = BreadStyleAIProfile(
+        style: .sourdoughPizza,
+        authoritativeBenchmarks: "Gabriele Bonci (Lievito Madre), Franco Pepe, The Perfect Loaf, Tartine Pizza",
+        auditFocusDirective: "Evaluate wild levain inoculation (10–25%, PFF <= 25–30%) and levain hydration (100% liquid vs 60% stiff pasta madre) to avoid protease-driven gluten degradation and tearing during 18–48h cold fermentation; match flour strength (W 280–340) and P/L (0.50–0.65) to wild acidity, check bulk rise % before staglio, salt (2.2–3.0%), oil/sugar heat tolerance at deck temp, and ball weight vs diameter (g/cm²).",
+        coachingVisualRubric: "Inspect cornicione rim airiness & honeycomb cell structure, leopard-spotting vs pale/scorched top, undercarriage crispness & charring, and signs of over-acidified gluten tearing vs balanced extensibility in the proofing box.",
+        chatStarterPrompts: [
+            "Tune my levain % and Flour DB blend for a 24h cold ferment at 4°C",
+            "Convert this to a 60% stiff pasta madre levain for a taller canotto rim",
+            "Why did my sourdough pizza dough tear while stretching?",
+            "Adapt this sourdough pizza for a 280°C home oven on a baking steel"
+        ],
+        auditQuickFollowUps: [
+            "Prevent dough tearing after a 36h cold retard",
+            "Switch to a 60% stiff levain for milder acidity",
+            "Adapt fermentation for a 20°C kitchen",
+            "Convert to a 30×40 cm sourdough Roman Teglia"
+        ],
+        flourSearchStyleHint: "Strong Italian Tipo 00 / Tipo 0 / Tipo 1 pizza flours (W 280–340, balanced P/L 0.50–0.65 that resist sourdough protease over 24–48h cold retards) and semolina rimacinata."
+    )
+
+    private static let regularPizzaProfile = BreadStyleAIProfile(
+        style: .regularPizza,
         authoritativeBenchmarks: "AVPN Neapolitan Regulations, Gabriele Bonci (Roman Teglia), Franco Pepe, Ken Forkish",
-        auditFocusDirective: "Evaluate flour strength (W-value) and extensibility (P/L 0.45–0.65) against total cold maturation hours (24–72h) so dough stretches without snapping back or tearing; check salt (2.2–3.0%), ultra-low yeast for long cold ferment, olive oil/sugar appropriateness for oven deck temp (never add sugar/high oil at 450°C AVPN decks where it burns; beneficial at 250–290°C home ovens), and ball weight vs diameter (g/cm²).",
+        auditFocusDirective: "Evaluate flour strength (W-value) and extensibility (P/L 0.45–0.65) against total cold maturation hours (24–72h) so dough stretches without snapping back or tearing; check salt (2.2–3.0%), ultra-low commercial yeast or Biga/Poolish preferment for long cold ferment, olive oil/sugar appropriateness for oven deck temp (never add sugar/high oil at 450°C AVPN decks where it burns; beneficial at 250–290°C home ovens), and ball weight vs diameter (g/cm²).",
         coachingVisualRubric: "Inspect cornicione rim airiness & honeycomb cell structure, leopard-spotting vs pale/scorched top, undercarriage crispness & charring, and dough ball spread/relaxation in the proofing box.",
         chatStarterPrompts: [
             "Tune my yeast % and Flour DB choice for a 48h cold ferment at 4°C",

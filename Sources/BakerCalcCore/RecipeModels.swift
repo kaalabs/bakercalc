@@ -754,17 +754,29 @@ public struct RecipeInput: Codable, Equatable, Sendable {
         let finish = try c.decodeIfPresent([FinishingSpecItem].self, forKey: .finishingItems) ?? []
         let geom = try c.decodeIfPresent(BatchGeometrySpec.self, forKey: .geometrySpec)
 
-        let decodedStyle = try c.decodeIfPresent(BreadStyleID.self, forKey: .breadStyle)
+        let rawStyleString = try c.decodeIfPresent(String.self, forKey: .breadStyle)
+        let decodedPref = try c.decodeIfPresent(PrefermentType.self, forKey: .prefermentType)
+        let hasLevainInput = (lg ?? 0) > 0.0001 || (lp ?? 0) > 0.0001
+
+        let decodedStyle: BreadStyleID? = {
+            guard let rawStyleString else { return nil }
+            if rawStyleString == "pizza" {
+                let usesSourdough = decodedPref == .sourdoughLevain
+                    || (decodedPref == nil && hasLevainInput)
+                return usesSourdough ? .sourdoughPizza : .regularPizza
+            }
+            return BreadStyleID(rawValue: rawStyleString) ?? BreadStyleID.parse(rawStyleString)
+        }()
+
         let resolvedStyle: BreadStyleID = decodedStyle ?? BreadStyleID.inferLegacyStyle(
-            hasLevain: (lg ?? 0) > 0.0001 || (lp ?? 0) > 0.0001,
+            hasLevain: hasLevainInput,
             hasYeast: (yg ?? 0) > 0.0001 || (yp ?? 0) > 0.0001,
             hasFat: (fatG ?? 0) > 0.0001 || (fatP ?? 0) > 0.0001,
             hasEggs: (eggG ?? 0) > 0.0001 || (eggP ?? 0) > 0.0001,
             hasDairy: (dairyG ?? 0) > 0.0001 || (dairyP ?? 0) > 0.0001
         )
-        let decodedPref = try c.decodeIfPresent(PrefermentType.self, forKey: .prefermentType)
         let resolvedPref: PrefermentType = decodedPref ?? {
-            if (lg ?? 0) > 0.0001 || (lp ?? 0) > 0.0001 {
+            if hasLevainInput {
                 return resolvedStyle == .ryeAndWholeGrain ? .ryeSauerteig : .sourdoughLevain
             }
             return resolvedStyle.defaultPrefermentTypeForInit

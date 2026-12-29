@@ -337,6 +337,41 @@ public struct KitchenDefaultsProfile: Codable, Equatable, Sendable {
         self.styleEquipment = styleEquipment
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case ambientTempC
+        case coldRetardTempC
+        case styleEquipment
+    }
+
+    /// Custom decoder that losslessly migrates legacy `"pizza"` equipment defaults into both `.regularPizza` and `.sourdoughPizza`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ambientTempC = try c.decodeIfPresent(String.self, forKey: .ambientTempC) ?? ""
+        self.coldRetardTempC = try c.decodeIfPresent(String.self, forKey: .coldRetardTempC) ?? ""
+        let rawMap = try c.decodeIfPresent([String: StyleEquipmentDefaults].self, forKey: .styleEquipment) ?? [:]
+        var resolved: [BreadStyleID: StyleEquipmentDefaults] = [:]
+        for (key, value) in rawMap {
+            if key == "pizza" {
+                if resolved[.regularPizza] == nil { resolved[.regularPizza] = value }
+                if resolved[.sourdoughPizza] == nil { resolved[.sourdoughPizza] = value }
+            } else if let style = BreadStyleID(rawValue: key) ?? BreadStyleID.parse(key) {
+                resolved[style] = value
+            }
+        }
+        self.styleEquipment = resolved
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ambientTempC, forKey: .ambientTempC)
+        try c.encode(coldRetardTempC, forKey: .coldRetardTempC)
+        var rawMap: [String: StyleEquipmentDefaults] = [:]
+        for (style, value) in styleEquipment {
+            rawMap[style.rawValue] = value
+        }
+        try c.encode(rawMap, forKey: .styleEquipment)
+    }
+
     /// Migrates a legacy single-profile `KitchenEnvironmentProfile` losslessly into the two-layer structure.
     public init(migrating legacy: KitchenEnvironmentProfile, defaultStyle: BreadStyleID = .sourdoughBread) {
         self.ambientTempC = legacy.ambientTempC

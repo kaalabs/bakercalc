@@ -9,7 +9,7 @@ private extension Color {
 }
 
 /// Quick Bread-Style Template Picker presented on fresh launches (no saved recipes) or via New Formula (`⌘N`).
-/// Lets the baker pick one of the 10 bread styles and start either from a blank style workspace
+/// Lets the baker pick one of the 11 bread styles and start either from a blank style workspace
 /// or a curated sub-style starter preset without cluttering their personal Saved Recipes library.
 struct QuickTemplatePickerSheet: View {
     @Bindable var viewModel: RecipeViewModel
@@ -29,7 +29,7 @@ struct QuickTemplatePickerSheet: View {
             Divider()
 
             HSplitView {
-                // Left: 2-column grid of all 10 Bread-Style Templates
+                // Left: 2-column grid of all 11 Bread-Style Templates
                 ScrollView {
                     LazyVGrid(
                         columns: [

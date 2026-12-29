@@ -4,8 +4,8 @@ A native macOS baker's recipe calculator built with SwiftUI & AppKit using profe
 
 ## Features
 
-- **10 Adaptive Bread-Style Templates & Quick Template Picker (`⌘N`)**:
-  - Choose from **Sourdough Bread**, **Regular Bread**, **Pizza**, **Focaccia**, **Baguette & Ciabatta**, **Enriched & Brioche**, **Pan & Sandwich**, **Rye & Whole Grain**, **Bagels & Pretzels**, and **Flatbreads**.
+- **11 Adaptive Bread-Style Templates & Quick Template Picker (`⌘N`)**:
+  - Choose from **Sourdough Bread**, **Regular Bread**, **Sourdough Pizza**, **Regular Pizza**, **Focaccia**, **Baguette & Ciabatta**, **Enriched & Brioche**, **Pan & Sandwich**, **Rye & Whole Grain**, **Bagels & Pretzels**, and **Flatbreads**.
   - Selecting a template dynamically adapts visible ingredient slots (with progressive disclosure & carried-over ingredient badges), **Preferment** mode (`Straight Dough`, `Sourdough Levain`, `Poolish`, `Biga`, `Pâte Fermentée`, `Rye Sauerteig`), **Recipe Context** metadata chips, **Baker's Notes** phase skeletons, **Baker's Log** bench metrics & sensory evaluation dimensions, **A5 Print & Bench Log Sheets**, and **universal AI expertise** across all Gemini workflows.
   - Non-destructive switching preserves entered weights and offers a one-click **Load Starter Preset** banner with **Undo**; curated sub-style starter formulas stay separate from **Saved Recipes** until explicitly saved.
   - **Two-Layer Kitchen Defaults**: Shares room & fridge temperatures globally across styles while saving per-style default proofing vessel, baking setup, and pan/tin geometry.
