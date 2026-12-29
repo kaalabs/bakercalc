@@ -1204,21 +1204,31 @@ struct ContentView: View {
                 .controlSize(.mini)
             }
 
-            ForEach(Array(viewModel.inclusions.enumerated()), id: \.element.id) { idx, item in
-                let solvedItem = result.solvedInclusions.first(where: { $0.id == item.id })
+            ForEach(viewModel.inclusions) { item in
+                let itemID = item.id
+                let solvedItem = result.solvedInclusions.first(where: { $0.id == itemID })
                 HStack(spacing: 6) {
                     TextField("e.g. Toasted seeds, olives, walnuts…", text: Binding(
-                        get: { viewModel.inclusions[idx].name },
-                        set: { viewModel.inclusions[idx].name = $0 }
+                        get: { viewModel.inclusions.first(where: { $0.id == itemID })?.name ?? "" },
+                        set: { newValue in
+                            if let i = viewModel.inclusions.firstIndex(where: { $0.id == itemID }) {
+                                viewModel.inclusions[i].name = newValue
+                            }
+                        }
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(.caption)
 
                     TextField("%", text: Binding(
-                        get: { viewModel.inclusions[idx].percent.map { RecipeViewModel.formatEditableNumber($0, maxDecimals: 1) } ?? "" },
+                        get: {
+                            viewModel.inclusions.first(where: { $0.id == itemID })?.percent
+                                .map { RecipeViewModel.formatEditableNumber($0, maxDecimals: 1) } ?? ""
+                        },
                         set: { txt in
-                            viewModel.inclusions[idx].percent = RecipeViewModel.parseNumber(txt)
-                            viewModel.inclusions[idx].grams = nil
+                            if let i = viewModel.inclusions.firstIndex(where: { $0.id == itemID }) {
+                                viewModel.inclusions[i].percent = RecipeViewModel.parseNumber(txt)
+                                viewModel.inclusions[i].grams = nil
+                            }
                         }
                     ))
                     .textFieldStyle(.roundedBorder)
@@ -1238,7 +1248,7 @@ struct ContentView: View {
                     }
 
                     Button {
-                        viewModel.inclusions.remove(at: idx)
+                        viewModel.inclusions.removeAll { $0.id == itemID }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption2)
@@ -1267,25 +1277,34 @@ struct ContentView: View {
                 .controlSize(.mini)
             }
 
-            ForEach(Array(viewModel.finishingItems.enumerated()), id: \.element.id) { idx, _ in
+            ForEach(viewModel.finishingItems) { item in
+                let itemID = item.id
                 HStack(spacing: 6) {
                     TextField("Item (e.g. Salamoia, Boil Bath)", text: Binding(
-                        get: { viewModel.finishingItems[idx].name },
-                        set: { viewModel.finishingItems[idx].name = $0 }
+                        get: { viewModel.finishingItems.first(where: { $0.id == itemID })?.name ?? "" },
+                        set: { newValue in
+                            if let i = viewModel.finishingItems.firstIndex(where: { $0.id == itemID }) {
+                                viewModel.finishingItems[i].name = newValue
+                            }
+                        }
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(.caption)
                     .frame(width: 132)
 
                     TextField("Amount / spec…", text: Binding(
-                        get: { viewModel.finishingItems[idx].amountDescription },
-                        set: { viewModel.finishingItems[idx].amountDescription = $0 }
+                        get: { viewModel.finishingItems.first(where: { $0.id == itemID })?.amountDescription ?? "" },
+                        set: { newValue in
+                            if let i = viewModel.finishingItems.firstIndex(where: { $0.id == itemID }) {
+                                viewModel.finishingItems[i].amountDescription = newValue
+                            }
+                        }
                     ))
                     .textFieldStyle(.roundedBorder)
                     .font(.caption)
 
                     Button {
-                        viewModel.finishingItems.remove(at: idx)
+                        viewModel.finishingItems.removeAll { $0.id == itemID }
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.caption2)
