@@ -106,6 +106,9 @@ extension GeminiInteractionsClient {
         context: BakingContext,
         routingMode: AIModelRoutingMode = .bestFit,
         apiKey: String,
+        auditTrajectory: AuditTrajectory? = nil,
+        memoryBrief: String? = nil,
+        latestBakeSummary: String? = nil,
         enableCodeExecution: Bool? = nil,
         enableConsistencyGate: Bool = true,
         onStageUpdate: (@Sendable (String) -> Void)? = nil,
@@ -119,7 +122,11 @@ extension GeminiInteractionsClient {
 
         let startTime = Date()
         let isComplex = ModelRoutingPlan.isComplexRecipe(input: input, solved: solved, context: context)
-        let stage1Config = ModelRoutingPlan.recipeAudit(mode: routingMode, isComplexFormula: isComplex)
+        let stage1Config = ModelRoutingPlan.recipeAudit(
+            mode: routingMode,
+            isComplexFormula: isComplex,
+            stickyTrajectoryModel: auditTrajectory?.stickyModel
+        )
         let shouldUseCodeExecution = enableCodeExecution ?? (solved.status != .solved)
         let systemInstruction = RecipeAuditPromptBuilder.buildSystemInstruction(for: input.breadStyle)
         let userPrompt = RecipeAuditPromptBuilder.buildUserPrompt(
@@ -128,7 +135,10 @@ extension GeminiInteractionsClient {
             loafCount: loafCount,
             input: input,
             solved: solved,
-            context: context
+            context: context,
+            auditTrajectory: auditTrajectory,
+            memoryBrief: memoryBrief,
+            latestBakeSummary: latestBakeSummary
         )
 
         var stages: [WorkflowStageTrace] = []
@@ -201,7 +211,35 @@ extension GeminiInteractionsClient {
         let finalStatus = streamed.status
         var wasRefined = false
 
-        // Stage 2: Calibrated Post-Audit Consistency Gate via `gemini-decision-2`
+        // Pre-Gate Deterministic Convergence Damper: strip numeric cycles, directional sign flips,
+        // and sub-deadband micro-nudges immediately so Stage 2/3 never waste tokens aligning to ping-pong advice.
+        var convergenceOutcome = AuditConvergenceFilter.apply(
+            report: report,
+            input: input,
+            solved: solved,
+            bakerNotes: bakerNotes,
+            context: context,
+            trajectory: auditTrajectory
+        )
+        report = convergenceOutcome.report
+
+        let currentExogenous = AuditExogenousContext(input: input, context: context)
+        let lineageSummaryForGate: String? = {
+            guard let traj = auditTrajectory,
+                  let lastCP = traj.checkpoints.last,
+                  currentExogenous.shifts(from: lastCP.exogenousContext).isEmpty else {
+                return nil
+            }
+            return RecipeAuditPromptBuilder.buildAuditLineageSection(
+                trajectory: traj,
+                input: input,
+                solved: solved,
+                bakerNotes: bakerNotes,
+                context: context
+            )
+        }()
+
+        // Stage 2: Calibrated Post-Audit Consistency & Anti-Ping-Pong Gate via `gemini-decision-2`
         if enableConsistencyGate && routingMode.usesDecisionsAPI && finalStatus == "completed" && !finalInteractionId.isEmpty {
             let highPriorityRecs = report.recommendations.filter { $0.priority == .high }
             let hasSteps = (report.effectiveBakingSteps?.isEmpty == false)
@@ -222,12 +260,25 @@ extension GeminiInteractionsClient {
                     falseDescription: "Specific questions were ignored or answered vaguely."
                 )
             }
+            if lineageSummaryForGate != nil && !report.recommendations.isEmpty {
+                consistencyQuestions["contains_cyclic_reversal"] = .noul(
+                    instructions: "Given the Prior Audit Lineage and unchanged baker constraints, do any recommendations reverse, undo, or bounce back toward formula values or process techniques that a prior check just moved away from?",
+                    trueDescription: "One or more recommendations reverse or contradict a previously applied audit adjustment.",
+                    falseDescription: "Recommendations move forward without reversing prior adjustments."
+                )
+                consistencyQuestions["only_marginal_nitpicks"] = .noul(
+                    instructions: "Are all remaining recommendations merely minor stylistic preferences or tiny micro-tweaks on an already balanced, viable recipe rather than substantive baking-science fixes?",
+                    trueDescription: "All recommendations are subjective school-of-thought swaps or marginal micro-tweaks on an already healthy formula.",
+                    falseDescription: "At least one recommendation fixes a genuine kinetic, structural, or goal problem."
+                )
+            }
 
             if !consistencyQuestions.isEmpty {
                 onStageUpdate?("Checking report consistency with Decision 2…")
                 let checkInput = Self.buildAuditConsistencyCheckInput(
                     specificQuestions: specificQ,
-                    report: report
+                    report: report,
+                    auditLineageSummary: lineageSummaryForGate
                 )
 
                 if let decisionResp = try? await evaluateDecisions(
@@ -244,77 +295,141 @@ extension GeminiInteractionsClient {
                         usage: decisionResp.usage
                     ))
 
-                    var needStepsPatch = false
-                    var needVerdictPatch = false
-                    var gaps: [String] = []
-                    if let align = decisionResp.noul("steps_reflect_high_priority"),
-                       let p = align.noul, p < 0.35, align.confidence >= 0.70 {
-                        needStepsPatch = true
-                        gaps.append("Update `revised_baking_steps` so it explicitly reflects every High-Priority recommendation.")
-                    }
-                    if let answered = decisionResp.noul("answered_specific_questions"),
-                       let p = answered.noul, p < 0.35, answered.confidence >= 0.70 {
-                        needVerdictPatch = true
-                        gaps.append("Update `verdict_summary` (2-3 sentences) to directly answer: \"\(specificQ)\".")
-                    }
+                    let solverClean = solved.warnings.isEmpty && solved.errors.isEmpty
+                    let noOutliers = !report.benchmarks.contains { $0.status == .outlier }
+                    let nitpickAns = decisionResp.noul("only_marginal_nitpicks")
+                    let reversalAns = decisionResp.noul("contains_cyclic_reversal")
+                    let isPureNitpickOrReversalOnConverged: Bool = {
+                        guard lineageSummaryForGate != nil && report.verdict.mathChecksOut && solverClean && noOutliers else {
+                            return false
+                        }
+                        if let n = nitpickAns, let p = n.noul, p >= 0.72, n.confidence >= 0.70 {
+                            return true
+                        }
+                        if report.recommendations.count == 1,
+                           let r = reversalAns, let p = r.noul, p >= 0.65, r.confidence >= 0.70 {
+                            return true
+                        }
+                        return false
+                    }()
 
-                    // Stage 3: Stateless Targeted Patch Refinement (only regenerates flagged field(s))
-                    if needStepsPatch || needVerdictPatch {
-                        let refineConfig = ModelRoutingPlan.recipeAuditRefinement(mode: routingMode)
-                        onStageUpdate?("Refining report alignment with \(refineConfig.model.displayName)…")
-                        let refinePrompt = """
-                        Fix the following gap(s) using the compact audit excerpt below:
-                        \(gaps.map { "- \($0)" }.joined(separator: "\n"))
-
-                        \(checkInput)
-
-                        Return ONLY the patched JSON fields matching the schema.
-                        """
-                        let refineBody = Self.makeAuditRefinementPatchRequestBody(
-                            model: refineConfig.model,
-                            thinkingLevel: refineConfig.thinkingLevel,
-                            userPrompt: refinePrompt,
-                            includeVerdictSummary: needVerdictPatch,
-                            includeRevisedSteps: needStepsPatch
+                    if isPureNitpickOrReversalOnConverged {
+                        let dropped = convergenceOutcome.suppressedRecommendationTitles + report.recommendations.map(\.title)
+                        let keepStepsForSync = auditTrajectory?.hasFormulaPatchWithoutNotesSync == true
+                        let hadStepsBefore = (report.revisedBakingSteps != nil || report.revisedBakersNotes != nil)
+                        let convergedVerdict = AuditVerdict(
+                            summary: "Baker's math, flour rheology, and fermentation kinetics are well balanced following your applied adjustments. Ready for the bench with no further pre-bake changes needed.",
+                            viability: .optimal,
+                            mathChecksOut: true,
+                            mathVerificationNote: report.verdict.mathVerificationNote,
+                            biggestRisk: report.verdict.biggestRisk
                         )
+                        report = RecipeAuditReport(
+                            verdict: convergedVerdict,
+                            benchmarks: report.benchmarks,
+                            recommendations: [],
+                            missingVariables: report.missingVariables,
+                            revisedBakingSteps: keepStepsForSync ? report.revisedBakingSteps : nil,
+                            revisedBakersNotes: keepStepsForSync ? report.revisedBakersNotes : nil
+                        )
+                        convergenceOutcome = AuditConvergenceOutcome(
+                            report: report,
+                            suppressedRecommendationTitles: dropped,
+                            dampedParameters: convergenceOutcome.dampedParameters,
+                            suppressedCosmeticNotesRewrite: convergenceOutcome.suppressedCosmeticNotesRewrite || (!keepStepsForSync && hadStepsBefore),
+                            promotedToOptimal: true
+                        )
+                        wasRefined = true
+                    } else {
+                        var needStepsPatch = false
+                        var needVerdictPatch = false
+                        var gaps: [String] = []
+                        if let align = decisionResp.noul("steps_reflect_high_priority"),
+                           let p = align.noul, p < 0.35, align.confidence >= 0.70 {
+                            needStepsPatch = true
+                            gaps.append("Update `revised_baking_steps` so it explicitly reflects every High-Priority recommendation.")
+                        }
+                        if let answered = decisionResp.noul("answered_specific_questions"),
+                           let p = answered.noul, p < 0.35, answered.confidence >= 0.70 {
+                            needVerdictPatch = true
+                            gaps.append("Update `verdict_summary` (2-3 sentences) to directly answer: \"\(specificQ)\".")
+                        }
 
-                        if let refinedStream = try? await performStreamingInteraction(
-                            body: refineBody,
-                            apiKey: trimmedKey,
-                            onThoughtDelta: nil,
-                            onFirstTextDelta: nil,
-                            onTextDelta: nil
-                        ) {
-                            usageParts.append(refinedStream.usage)
-                            let refinedRaw = Self.cleanJSONOutput(refinedStream.text)
-                            if let refinedData = refinedRaw.data(using: .utf8) {
-                                if let patch = try? JSONDecoder().decode(RecipeAuditRefinementPatch.self, from: refinedData),
-                                   (patch.verdictSummary != nil || patch.revisedBakingSteps != nil) {
-                                    report = patch.applying(to: report)
-                                    wasRefined = true
-                                    stages.append(WorkflowStageTrace(
-                                        stageLabel: "Consistency Refinement",
-                                        modelName: refineConfig.model.displayName,
-                                        modelCode: refineConfig.model.rawValue,
-                                        detail: "thinking: \(refineConfig.thinkingLevel) · patch",
-                                        usage: refinedStream.usage
-                                    ))
-                                } else if let fullReport = try? JSONDecoder().decode(RecipeAuditReport.self, from: refinedData) {
-                                    report = fullReport
-                                    wasRefined = true
-                                    stages.append(WorkflowStageTrace(
-                                        stageLabel: "Consistency Refinement",
-                                        modelName: refineConfig.model.displayName,
-                                        modelCode: refineConfig.model.rawValue,
-                                        detail: "thinking: \(refineConfig.thinkingLevel)",
-                                        usage: refinedStream.usage
-                                    ))
+                        // Stage 3: Stateless Targeted Patch Refinement (only regenerates flagged field(s))
+                        if needStepsPatch || needVerdictPatch {
+                            let refineConfig = ModelRoutingPlan.recipeAuditRefinement(mode: routingMode)
+                            onStageUpdate?("Refining report alignment with \(refineConfig.model.displayName)…")
+                            let refinePrompt = """
+                            Fix the following gap(s) using the compact audit excerpt below:
+                            \(gaps.map { "- \($0)" }.joined(separator: "\n"))
+
+                            \(checkInput)
+
+                            Return ONLY the patched JSON fields matching the schema.
+                            """
+                            let refineBody = Self.makeAuditRefinementPatchRequestBody(
+                                model: refineConfig.model,
+                                thinkingLevel: refineConfig.thinkingLevel,
+                                userPrompt: refinePrompt,
+                                includeVerdictSummary: needVerdictPatch,
+                                includeRevisedSteps: needStepsPatch
+                            )
+
+                            if let refinedStream = try? await performStreamingInteraction(
+                                body: refineBody,
+                                apiKey: trimmedKey,
+                                onThoughtDelta: nil,
+                                onFirstTextDelta: nil,
+                                onTextDelta: nil
+                            ) {
+                                usageParts.append(refinedStream.usage)
+                                let refinedRaw = Self.cleanJSONOutput(refinedStream.text)
+                                if let refinedData = refinedRaw.data(using: .utf8) {
+                                    if let patch = try? JSONDecoder().decode(RecipeAuditRefinementPatch.self, from: refinedData),
+                                       (patch.verdictSummary != nil || patch.revisedBakingSteps != nil) {
+                                        report = patch.applying(to: report)
+                                        wasRefined = true
+                                        stages.append(WorkflowStageTrace(
+                                            stageLabel: "Consistency Refinement",
+                                            modelName: refineConfig.model.displayName,
+                                            modelCode: refineConfig.model.rawValue,
+                                            detail: "thinking: \(refineConfig.thinkingLevel) · patch",
+                                            usage: refinedStream.usage
+                                        ))
+                                    } else if let fullReport = try? JSONDecoder().decode(RecipeAuditReport.self, from: refinedData) {
+                                        let reFiltered = AuditConvergenceFilter.apply(
+                                            report: fullReport,
+                                            input: input,
+                                            solved: solved,
+                                            bakerNotes: bakerNotes,
+                                            context: context,
+                                            trajectory: auditTrajectory
+                                        )
+                                        report = reFiltered.report
+                                        wasRefined = true
+                                        stages.append(WorkflowStageTrace(
+                                            stageLabel: "Consistency Refinement",
+                                            modelName: refineConfig.model.displayName,
+                                            modelCode: refineConfig.model.rawValue,
+                                            detail: "thinking: \(refineConfig.thinkingLevel)",
+                                            usage: refinedStream.usage
+                                        ))
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+        }
+
+        if let guardDetail = convergenceOutcome.traceDetail {
+            stages.append(WorkflowStageTrace(
+                stageLabel: "Convergence Guard",
+                modelName: "Local Damper",
+                modelCode: "local",
+                detail: guardDetail
+            ))
         }
 
         let elapsed = Date().timeIntervalSince(startTime)
@@ -329,7 +444,8 @@ extension GeminiInteractionsClient {
             usage: AuditUsageStats.combining(usageParts),
             elapsedSeconds: elapsed,
             modelTrace: WorkflowModelTrace(stages: stages),
-            wasRefinedForConsistency: wasRefined
+            wasRefinedForConsistency: wasRefined,
+            convergenceOutcome: convergenceOutcome.didIntervene ? convergenceOutcome : nil
         )
     }
 
@@ -2876,17 +2992,21 @@ extension GeminiInteractionsClient {
 
     private static func buildAuditConsistencyCheckInput(
         specificQuestions: String,
-        report: RecipeAuditReport
+        report: RecipeAuditReport,
+        auditLineageSummary: String? = nil
     ) -> String {
         var sections: [String] = []
+        if let lineage = auditLineageSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !lineage.isEmpty {
+            sections.append(lineage)
+        }
         if !specificQuestions.isEmpty {
             sections.append("### Baker's Specific Questions\n\(specificQuestions)")
         }
         sections.append("### Audit Verdict\n\(report.verdict.summary)")
-        let highRecs = report.recommendations.filter { $0.priority == .high }
-        if !highRecs.isEmpty {
-            let recLines = highRecs.map { "- \($0.title) (\($0.category)): \($0.actionableAlternative)" }.joined(separator: "\n")
-            sections.append("### High-Priority Recommendations\n\(recLines)")
+        let allRecs = report.sortedRecommendations
+        if !allRecs.isEmpty {
+            let recLines = allRecs.map { "- [\($0.priority.rawValue)] \($0.title) (\($0.category)): \($0.actionableAlternative)" }.joined(separator: "\n")
+            sections.append("### Proposed Recommendations\n\(recLines)")
         }
         if let steps = report.effectiveBakingSteps, !steps.isEmpty {
             sections.append("### Revised Baking Steps\n\(BakingProcessStep.formatAsPlainText(steps))")

@@ -209,11 +209,16 @@ public final class RecipeAuditViewModel {
     public private(set) var hasReceivedThoughtSignal: Bool = false
     public private(set) var result: RecipeAuditResult?
     public private(set) var auditedFingerprint: AuditFingerprint?
+    public private(set) var auditedScopeKey: String?
+    public private(set) var appliedRecommendationIDs: Set<String> = []
+    public private(set) var isRevisedNotesApplied: Bool = false
+    private var trajectoryRevision: Int = 0
 
     // Undo support for applied formula patches / revised baker's notes / chat proposals
     public private(set) var lastUndoSnapshot: RecipeViewModel.FormulaSnapshot?
     public private(set) var lastAppliedDescription: String?
     private var lastAppliedChatAction: (messageId: UUID, proposalId: String, scope: ProposalApplyScope)?
+    private var lastAppliedAuditActionContext: (scopeKey: String, actionID: String, recIDs: Set<String>, appliedNotes: Bool)?
 
     // MARK: - Stateful Follow-Up Conversation (Audit Tab)
 
@@ -304,6 +309,8 @@ public final class RecipeAuditViewModel {
     private var lastAppliedCoachingAction: (messageId: UUID, proposalId: String, scope: ProposalApplyScope)?
 
     public let memoryStore: AgentMemoryStore
+    public let trajectoryStore: AuditTrajectoryStore
+    public let bakeLogStore: BakeLogStore
     public let undoJournal = AgentActionUndoJournal()
     private let webCrawler: WebCrawlerService
     private var pendingPlanApprovalContinuation: CheckedContinuation<AgentPlanApprovalDecision, Never>?
@@ -335,10 +342,14 @@ public final class RecipeAuditViewModel {
     public init(
         client: GeminiInteractionsClient = GeminiInteractionsClient(),
         memoryStore: AgentMemoryStore = .default,
+        trajectoryStore: AuditTrajectoryStore = .default,
+        bakeLogStore: BakeLogStore = .default,
         webCrawler: WebCrawlerService = WebCrawlerService()
     ) {
         self.client = client
         self.memoryStore = memoryStore
+        self.trajectoryStore = trajectoryStore
+        self.bakeLogStore = bakeLogStore
         self.webCrawler = webCrawler
 
         if UserDefaults.standard.object(forKey: Self.webAccessDefaultsKey) != nil {
@@ -442,7 +453,51 @@ public final class RecipeAuditViewModel {
         return current != auditedFingerprint
     }
 
-    public func runAudit(for recipeVM: RecipeViewModel, forceRefresh: Bool = false) {
+    public func isDifferentRecipeSinceAudit(recipeVM: RecipeViewModel) -> Bool {
+        guard let auditedScopeKey else { return false }
+        return auditedScopeKey != recipeVM.auditTrajectoryScopeKey
+    }
+
+    public func currentTrajectory(for recipeVM: RecipeViewModel) -> AuditTrajectory? {
+        _ = trajectoryRevision
+        return trajectoryStore.trajectory(for: recipeVM.auditTrajectoryScopeKey)
+    }
+
+    /// True when the formula changed since the last audit solely via applied AI suggestions (with unchanged exogenous context).
+    public func hasOnlyAppliedAIChangesSinceAudit(recipeVM: RecipeViewModel) -> Bool {
+        guard !isDifferentRecipeSinceAudit(recipeVM: recipeVM),
+              isFormulaModifiedSinceAudit(recipeVM: recipeVM),
+              let traj = currentTrajectory(for: recipeVM) else {
+            return false
+        }
+        let currentExogenous = AuditExogenousContext(
+            input: recipeVM.currentInput,
+            context: recipeVM.bakingContext
+        )
+        return traj.hasOnlyAppliedAIChanges(currentExogenous: currentExogenous)
+    }
+
+    /// Clears stored convergence history for the currently open recipe so the next check runs unanchored.
+    public func resetAuditBaseline(for recipeVM: RecipeViewModel) {
+        trajectoryStore.reset(scopeKey: recipeVM.auditTrajectoryScopeKey)
+        trajectoryRevision += 1
+        appliedRecommendationIDs = []
+        isRevisedNotesApplied = false
+        lastAppliedAuditActionContext = nil
+        auditCache.clear()
+    }
+
+    /// Clears convergence history for the open recipe and immediately runs a fresh unanchored AI Recipe Check.
+    public func runFreshBaselineAudit(for recipeVM: RecipeViewModel, bakeLogs: [BakeLogEntry]? = nil) {
+        resetAuditBaseline(for: recipeVM)
+        runAudit(for: recipeVM, bakeLogs: bakeLogs, forceRefresh: true)
+    }
+
+    public func runAudit(
+        for recipeVM: RecipeViewModel,
+        bakeLogs: [BakeLogEntry]? = nil,
+        forceRefresh: Bool = false
+    ) {
         let solved = recipeVM.solved
         guard solved.status == .solved else {
             phase = .failed("Complete the formula (add Flour/Target Weight and Water) before running an AI check.")
@@ -454,9 +509,34 @@ public final class RecipeAuditViewModel {
         let loafCount = recipeVM.loafCount
         let input = recipeVM.currentInput
         let context = recipeVM.bakingContext
+        let scopeKey = recipeVM.auditTrajectoryScopeKey
+        let activeRecipeID = recipeVM.activeRecipeID
+        let priorTrajectory = trajectoryStore.trajectory(for: scopeKey)
         let mode = routingMode
         let isComplex = ModelRoutingPlan.isComplexRecipe(input: input, solved: solved, context: context)
-        let primaryModel = ModelRoutingPlan.recipeAudit(mode: mode, isComplexFormula: isComplex).model
+        let primaryModel = ModelRoutingPlan.recipeAudit(
+            mode: mode,
+            isComplexFormula: isComplex,
+            stickyTrajectoryModel: priorTrajectory?.stickyModel
+        ).model
+
+        let memoryBrief: String? = isMemoryEnabled
+            ? RecipeAuditPromptBuilder.buildCompactAuditMemoryBrief(
+                store: memoryStore,
+                memories: memories,
+                activeRecipeID: activeRecipeID,
+                activeFlourIDs: context.flourBlend.map(\.flourID),
+                breadStyle: input.breadStyle
+            )
+            : nil
+
+        let latestBakeSummary: String? = {
+            guard let rid = activeRecipeID, !rid.isEmpty else { return nil }
+            let latestLog = bakeLogs != nil
+                ? bakeLogStore.latestLog(forRecipeID: rid, in: bakeLogs)
+                : bakeLogStore.latestLog(forRecipeID: rid)
+            return RecipeAuditPromptBuilder.buildLatestBakeAnchorSummary(for: latestLog)
+        }()
 
         let fingerprint = AuditFingerprint(
             recipeName: recipeName,
@@ -472,11 +552,14 @@ public final class RecipeAuditViewModel {
             loafCount: loafCount,
             input: input,
             solved: solved,
-            context: context
+            context: context,
+            auditTrajectory: priorTrajectory,
+            memoryBrief: memoryBrief,
+            latestBakeSummary: latestBakeSummary
         )
         let cacheKey = RecipeAuditResultCache.makeKey(auditPrompt: auditPromptSnapshot, routingMode: mode)
 
-        // Zero-token cache hit when re-running an unchanged formula + context + routing mode
+        // Zero-token cache hit when re-running an unchanged formula + context + trajectory + routing mode
         if !forceRefresh, let cachedResult = auditCache.lookup(forKey: cacheKey) {
             cancelAudit()
             cancelFollowUp()
@@ -485,6 +568,9 @@ public final class RecipeAuditViewModel {
             latestInteractionId = cachedResult.isCompleted ? cachedResult.interactionId : nil
             latestFollowUpModel = cachedResult.model
             auditedFingerprint = fingerprint
+            auditedScopeKey = scopeKey
+            appliedRecommendationIDs = []
+            isRevisedNotesApplied = false
             lastAuditPrompt = auditPromptSnapshot
             auditProgress = 1.0
             auditElapsedSeconds = 0.0
@@ -520,6 +606,9 @@ public final class RecipeAuditViewModel {
         lastAuditPrompt = auditPromptSnapshot
         lastUndoSnapshot = nil
         lastAppliedDescription = nil
+        lastAppliedAuditActionContext = nil
+        appliedRecommendationIDs = []
+        isRevisedNotesApplied = false
         isContextExpanded = false
 
         startProgressTicker(for: primaryModel)
@@ -535,6 +624,9 @@ public final class RecipeAuditViewModel {
                     context: context,
                     routingMode: mode,
                     apiKey: apiKey,
+                    auditTrajectory: priorTrajectory,
+                    memoryBrief: memoryBrief,
+                    latestBakeSummary: latestBakeSummary,
                     enableCodeExecution: nil,
                     enableConsistencyGate: true,
                     onStageUpdate: { [weak self] stageText in
@@ -569,6 +661,16 @@ public final class RecipeAuditViewModel {
                 self.latestInteractionId = auditResult.isCompleted ? auditResult.interactionId : nil
                 self.latestFollowUpModel = auditResult.model
                 self.auditedFingerprint = fingerprint
+                self.auditedScopeKey = scopeKey
+                self.recordAuditCheckpoint(
+                    scopeKey: scopeKey,
+                    recipeName: recipeName,
+                    input: input,
+                    solved: solved,
+                    bakerNotes: bakerNotes,
+                    context: context,
+                    auditResult: auditResult
+                )
                 self.phase = .completed
             } catch is CancellationError {
                 guard let self else { return }
@@ -654,14 +756,236 @@ public final class RecipeAuditViewModel {
 
     // MARK: - Apply Recommendations & Undo
 
+    private func recordAuditCheckpoint(
+        scopeKey: String,
+        recipeName: String,
+        input: RecipeInput,
+        solved: SolvedRecipe,
+        bakerNotes: String,
+        context: BakingContext,
+        auditResult: RecipeAuditResult
+    ) {
+        var traj = trajectoryStore.trajectory(for: scopeKey) ?? AuditTrajectory(scopeKey: scopeKey, recipeName: recipeName)
+        traj.recipeName = recipeName
+        let submittedVector = AuditDecisionVector(
+            input: input,
+            solved: solved,
+            bakerNotes: bakerNotes,
+            context: context
+        )
+        let stepVector: AuditDecisionVector? = auditResult.report.effectiveBakingSteps.map {
+            AuditDecisionVector(input: input, solved: solved, stepsOverride: $0, context: context)
+        }
+        let checkpoint = AuditCheckpoint(
+            runIndex: traj.nextRunIndex,
+            modelUsed: auditResult.model,
+            exogenousContext: AuditExogenousContext(input: input, context: context),
+            submittedVector: submittedVector,
+            viability: auditResult.report.verdict.viability,
+            verdictSummary: auditResult.report.verdict.summary,
+            recommendedPatches: auditResult.report.sortedRecommendations.compactMap(\.formulaPatch).filter(\.hasChanges),
+            recommendedStepVector: stepVector,
+            recommendedTitles: auditResult.report.sortedRecommendations.map(\.title)
+        )
+        traj.appendCheckpoint(checkpoint)
+        trajectoryStore.save(traj)
+        trajectoryRevision += 1
+    }
+
+    private func recordAppliedActionInTrajectory(
+        scopeKey: String,
+        recommendationIDs: Set<String>,
+        summary: String,
+        formulaPatch: FormulaPatch?,
+        appliedRevisedNotes: Bool,
+        beforeVector: AuditDecisionVector,
+        afterVector: AuditDecisionVector,
+        previousPreferment: PrefermentType,
+        newPreferment: PrefermentType
+    ) {
+        guard var traj = trajectoryStore.trajectory(for: scopeKey), traj.hasPriorCheckpoints else {
+            lastAppliedAuditActionContext = (scopeKey, "", recommendationIDs, appliedRevisedNotes)
+            return
+        }
+        let runIndex = traj.checkpoints.last?.runIndex ?? 1
+        let actionID = UUID().uuidString
+        let action = AppliedAuditAction(
+            id: actionID,
+            sourceRunIndex: runIndex,
+            recommendationID: recommendationIDs.first,
+            summary: summary,
+            formulaPatch: formulaPatch,
+            appliedRevisedNotes: appliedRevisedNotes,
+            parameterDeltas: AppliedAuditAction.computeDeltas(from: beforeVector, to: afterVector),
+            previousPrefermentType: previousPreferment != newPreferment ? previousPreferment : nil,
+            newPrefermentType: previousPreferment != newPreferment ? newPreferment : nil
+        )
+        traj.recordAppliedAction(action)
+        trajectoryStore.save(traj)
+        trajectoryRevision += 1
+        lastAppliedAuditActionContext = (scopeKey, actionID, recommendationIDs, appliedRevisedNotes)
+    }
+
+    /// True when the active report offers both unapplied formula patches and unapplied revised Baker's Notes.
+    public func canApplyCombinedFormulaAndNotes(for recipeVM: RecipeViewModel) -> Bool {
+        guard !isDifferentRecipeSinceAudit(recipeVM: recipeVM),
+              let report = result?.report,
+              let formattedNotes = report.formattedRevisedBakersNotes else {
+            return false
+        }
+        let hasUnappliedPatch = report.sortedRecommendations.contains {
+            ($0.formulaPatch?.hasChanges == true) && !appliedRecommendationIDs.contains($0.id)
+        }
+        let notesAlreadyMatch = isRevisedNotesApplied
+            || recipeVM.bakerNotes.trimmingCharacters(in: .whitespacesAndNewlines) == formattedNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hasUnappliedPatch && !notesAlreadyMatch
+    }
+
+    /// Atomically applies all priority-merged formula patches and Revised Baker's Notes so weights and step instructions stay synchronized.
+    public func applyAllFormulaPatchesAndRevisedNotes(to recipeVM: RecipeViewModel) {
+        guard let report = result?.report else { return }
+        let patchRecs = report.sortedRecommendations.filter {
+            ($0.formulaPatch?.hasChanges == true) && !appliedRecommendationIDs.contains($0.id)
+        }
+        let formattedNotes = report.formattedRevisedBakersNotes
+        guard !patchRecs.isEmpty || formattedNotes != nil else { return }
+
+        let beforeVector = AuditDecisionVector(
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            bakerNotes: recipeVM.bakerNotes,
+            context: recipeVM.bakingContext
+        )
+        let prevPref = recipeVM.prefermentType
+
+        lastUndoSnapshot = recipeVM.takeSnapshot()
+        lastAppliedChatAction = nil
+
+        // Merge patches in highest-priority-first order (applying low -> high so highest priority wins on shared keys)
+        var mergedWater: Double?
+        var mergedLevain: Double?
+        var mergedLevainHydr: Double?
+        var mergedPref: PrefermentType?
+        var mergedSalt: Double?
+        var mergedYeast: Double?
+        var mergedFat: Double?
+        var mergedSweet: Double?
+        var mergedEgg: Double?
+        var mergedDairy: Double?
+        var newlyAppliedIDs: Set<String> = []
+
+        for rec in patchRecs {
+            guard let p = rec.formulaPatch else { continue }
+            newlyAppliedIDs.insert(rec.id)
+            if mergedWater == nil, let v = p.waterPercent { mergedWater = v }
+            if mergedLevain == nil, let v = p.levainPercent { mergedLevain = v }
+            if mergedLevainHydr == nil, let v = p.levainHydration { mergedLevainHydr = v }
+            if mergedPref == nil, let v = p.prefermentType { mergedPref = v }
+            if mergedSalt == nil, let v = p.saltPercent { mergedSalt = v }
+            if mergedYeast == nil, let v = p.yeastPercent { mergedYeast = v }
+            if mergedFat == nil, let v = p.fatPercent { mergedFat = v }
+            if mergedSweet == nil, let v = p.sweetenerPercent { mergedSweet = v }
+            if mergedEgg == nil, let v = p.eggPercent { mergedEgg = v }
+            if mergedDairy == nil, let v = p.dairyPercent { mergedDairy = v }
+        }
+
+        let mergedPatch = FormulaPatch(
+            waterPercent: mergedWater,
+            levainPercent: mergedLevain,
+            levainHydration: mergedLevainHydr,
+            prefermentType: mergedPref,
+            saltPercent: mergedSalt,
+            yeastPercent: mergedYeast,
+            fatPercent: mergedFat,
+            sweetenerPercent: mergedSweet,
+            eggPercent: mergedEgg,
+            dairyPercent: mergedDairy
+        )
+        if mergedPatch.hasChanges {
+            recipeVM.applyFormulaPatch(mergedPatch)
+            appliedRecommendationIDs.formUnion(newlyAppliedIDs)
+        }
+
+        var didUpdateNotes = false
+        if let rawNotes = formattedNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !rawNotes.isEmpty {
+            let normalized = BakingProcessStep.parse(from: rawNotes)
+                .map { BakingProcessStep.formatAsPlainText($0) } ?? rawNotes
+            recipeVM.bakerNotes = normalized
+            isRevisedNotesApplied = true
+            didUpdateNotes = true
+        }
+
+        let afterVector = AuditDecisionVector(
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            bakerNotes: recipeVM.bakerNotes,
+            context: recipeVM.bakingContext
+        )
+
+        let summary: String = {
+            if mergedPatch.hasChanges && didUpdateNotes {
+                return "\(mergedPatch.autoSummary) + Revised Baker's Notes"
+            } else if mergedPatch.hasChanges {
+                return mergedPatch.autoSummary
+            } else {
+                return "Revised Baker's Notes"
+            }
+        }()
+
+        recordAppliedActionInTrajectory(
+            scopeKey: recipeVM.auditTrajectoryScopeKey,
+            recommendationIDs: newlyAppliedIDs,
+            summary: summary,
+            formulaPatch: mergedPatch.hasChanges ? mergedPatch : nil,
+            appliedRevisedNotes: didUpdateNotes,
+            beforeVector: beforeVector,
+            afterVector: afterVector,
+            previousPreferment: prevPref,
+            newPreferment: recipeVM.prefermentType
+        )
+        lastAppliedDescription = "Applied: \(summary)"
+    }
+
     public func applyRecommendationPatch(
         _ patch: FormulaPatch,
+        recommendationID: String? = nil,
         title: String,
         to recipeVM: RecipeViewModel
     ) {
         guard patch.hasChanges else { return }
+        let beforeVector = AuditDecisionVector(
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            bakerNotes: recipeVM.bakerNotes,
+            context: recipeVM.bakingContext
+        )
+        let prevPref = recipeVM.prefermentType
         lastUndoSnapshot = recipeVM.takeSnapshot()
+        lastAppliedChatAction = nil
         recipeVM.applyFormulaPatch(patch)
+
+        let afterVector = AuditDecisionVector(
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            bakerNotes: recipeVM.bakerNotes,
+            context: recipeVM.bakingContext
+        )
+        var recIDs: Set<String> = []
+        if let recommendationID {
+            appliedRecommendationIDs.insert(recommendationID)
+            recIDs.insert(recommendationID)
+        }
+        recordAppliedActionInTrajectory(
+            scopeKey: recipeVM.auditTrajectoryScopeKey,
+            recommendationIDs: recIDs,
+            summary: patch.autoSummary,
+            formulaPatch: patch,
+            appliedRevisedNotes: false,
+            beforeVector: beforeVector,
+            afterVector: afterVector,
+            previousPreferment: prevPref,
+            newPreferment: recipeVM.prefermentType
+        )
         lastAppliedDescription = "Applied: \(patch.autoSummary)"
     }
 
@@ -670,8 +994,35 @@ public final class RecipeAuditViewModel {
         guard !trimmed.isEmpty else { return }
         let normalized = BakingProcessStep.parse(from: trimmed)
             .map { BakingProcessStep.formatAsPlainText($0) } ?? trimmed
+        let beforeVector = AuditDecisionVector(
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            bakerNotes: recipeVM.bakerNotes,
+            context: recipeVM.bakingContext
+        )
+        let prevPref = recipeVM.prefermentType
         lastUndoSnapshot = recipeVM.takeSnapshot()
+        lastAppliedChatAction = nil
         recipeVM.bakerNotes = normalized
+        isRevisedNotesApplied = true
+
+        let afterVector = AuditDecisionVector(
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            bakerNotes: recipeVM.bakerNotes,
+            context: recipeVM.bakingContext
+        )
+        recordAppliedActionInTrajectory(
+            scopeKey: recipeVM.auditTrajectoryScopeKey,
+            recommendationIDs: [],
+            summary: "Adopted Revised Baker's Notes",
+            formulaPatch: nil,
+            appliedRevisedNotes: true,
+            beforeVector: beforeVector,
+            afterVector: afterVector,
+            previousPreferment: prevPref,
+            newPreferment: recipeVM.prefermentType
+        )
         lastAppliedDescription = "Updated Baker's Notes for printing"
     }
 
@@ -689,6 +1040,19 @@ public final class RecipeAuditViewModel {
             case .processOnly:
                 chatMessages[idx].appliedProcessProposalIDs.remove(action.proposalId)
             }
+        }
+        if let auditActionCtx = lastAppliedAuditActionContext {
+            appliedRecommendationIDs.subtract(auditActionCtx.recIDs)
+            if auditActionCtx.appliedNotes {
+                isRevisedNotesApplied = false
+            }
+            if !auditActionCtx.actionID.isEmpty,
+               var traj = trajectoryStore.trajectory(for: auditActionCtx.scopeKey) {
+                traj.popLastAppliedAction(matchingID: auditActionCtx.actionID)
+                trajectoryStore.save(traj)
+                trajectoryRevision += 1
+            }
+            lastAppliedAuditActionContext = nil
         }
         lastUndoSnapshot = nil
         lastAppliedDescription = nil

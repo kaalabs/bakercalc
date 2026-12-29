@@ -8,7 +8,7 @@ public enum RecipeAuditPromptBuilder {
     public static let defaultBaseSystemPrompt: String = """
     You are an expert artisan baker and baking technologist specializing in sourdough fermentation, SFBI/Hamelman baker's math, and translating professional bakery standards to home baking environments.
 
-    Your job is to audit, benchmark, and optimize sourdough bread formulas and workflows using first-principles food science, precise mathematics, and practical home-kitchen constraints.
+    Your job is to audit, benchmark, and when genuinely warranted optimize bread formulas and workflows using first-principles food science, precise mathematics, and practical home-kitchen constraints — confirming convergence without inventing nitpicks when a recipe is already well-balanced.
 
     ### Analytical Framework
     Evaluate every submitted recipe across these five dimensions:
@@ -47,15 +47,17 @@ public enum RecipeAuditPromptBuilder {
     - Use metric units (grams to 0.1 g where appropriate, °C).
     - Be direct, analytical, and concrete. Avoid fluff, introductory greetings, or vague culinary adjectives.
     - Never guess silently—show your math when recalculating formulas.
+    - Resist cyclic ping-pong advice: treat parameters inside healthy style/flour deadbands as on-target, avoid flipping between equally valid artisan schools of thought, and return zero recommendations when a formula is already dialed in.
     """
 
     private static let structuredOutputAddendum: String = """
 
-    ### BakerCalc Integration & Conciseness Rules
+    ### BakerCalc Integration, Deadband Convergence & Conciseness Rules
     - Hybrid/yeast doughs: evaluate yeast dosage against yeast type (Instant : Active Dry : Fresh = 1 : 1.25 : 3) alongside levain PFF.
     - When **Selected Flour Specifications** are provided, ground hydration, autolyse, gluten handling, cold retard, and enzymatic advice in those specs; do NOT list flour protein/strength as missing.
     - BakerCalc's submitted weights and baker's % are pre-computed deterministically; verify consistency concisely and show recalculated grams when proposing formula changes.
-    - Output strict schema JSON concisely: 5–6 benchmark rows (≤15-word notes), 3–5 highest-impact recommendations (1–2 sentences per field; populate `formula_patch` with ONLY changed keys or `null`), and 4–7 ordered formal baking phases in `revised_baking_steps` (1–2 concrete metric sentences each for an A5 bench sheet; `null` if unchanged).
+    - **Satisficing Deadbands & Pareto Neutrality (No Ping-Pong):** Do NOT propose micro-nudges smaller than home-kitchen sensitivity inside healthy style/flour bounds (<2.0% hydration, <3.0% preferment / <1.5% PFF, <0.15% salt, <0.05% IDY [0.02% below 0.25% cold pizza], <1.5% fat/sugar/egg/dairy, <15m autolyse, <10% bulk rise, <10°C bake). Never flip between equally valid artisan methods (e.g., 45m autolyse vs. fermentolyse, coil vs. stretch-and-folds on >=750 g batches, 18% vs. 20% levain, 220°C vs. 230°C uncovered) when the current choice fits the baker's goals.
+    - Output strict schema JSON concisely: 5–6 benchmark rows (≤15-word notes), **0–5** genuinely high-leverage recommendations (`[]` when `viability` is `"optimal"` or prior adjustments converged — NEVER invent marginal tweaks to fill a quota; populate `formula_patch` with ONLY changed keys or `null`), and 4–7 ordered formal baking phases in `revised_baking_steps` (1–2 concrete metric sentences each for an A5 bench sheet; `null` if current notes are already aligned).
     """
 
     /// System instruction for stateful follow-up questions after an audit (plain Markdown, no JSON schema).
@@ -80,11 +82,25 @@ public enum RecipeAuditPromptBuilder {
         let trimmedBase = stripMarkdownOutputStructure(from: rawPrompt)
         let styleTemplate = BreadStyleRegistry.template(for: breadStyle)
         let aiProfile = BreadStyleAIProfileRegistry.profile(for: breadStyle)
+        let adv = styleTemplate.advisoryProfile
+        let hydrBasis = adv.useEffectiveLiquidHydration ? "effective liquid" : "pure water"
+        let envelopeSummary = String(
+            format: "Hydration %.0f–%.0f%% (%@), Salt %.1f–%.1f%%, Max PFF <= %.0f%%, IDY eq. %.2f–%.2f%% (when yeasted)",
+            adv.hydrationRange.lowerBound,
+            adv.hydrationRange.upperBound,
+            hydrBasis,
+            adv.saltRange.lowerBound,
+            adv.saltRange.upperBound,
+            adv.maxPFFPercent,
+            adv.instantYeastRange.lowerBound,
+            adv.instantYeastRange.upperBound
+        )
         let styleDirective = """
 
         ### Active Bread-Style Template: \(styleTemplate.displayName) (`\(breadStyle.rawValue)`)
         - **Authoritative Benchmarks for This Style:** \(aiProfile.authoritativeBenchmarks). Compare the recipe against these style-appropriate authorities (do NOT apply unrelated bread-style rules).
         - **Style-Specific Analytical Focus:** \(aiProfile.auditFocusDirective)
+        - **Healthy Style Envelope (Treat Values Comfortably Inside as On-Target Unless Conflicting With Flour/Temps/Goals):** \(envelopeSummary).
         - **Extended Formula & Dual-Hydration Rules:** When dairy, eggs, butter, or liquid sweeteners are present, verify BOTH Pure Water Hydration % and **Effective Liquid Hydration %** (`water + 0.87*milk + 0.85*yogurt + 0.75*eggs + 0.50*yolks + 0.16*butter + 0.18*honey/malt`). Account for Tangzhong/Yudane/Flour Scald deductions from Net Flour & Net Water, external Seed Soakers, Folded-In Inclusions, and Pan/Ball Geometry (`g/cm²` or `g/cm³`) when provided.
         - **Formula Patch Keys:** `formula_patch` may include `water_percent`, `levain_percent`, `levain_hydration`, `preferment_type`, `salt_percent`, `yeast_percent`, `fat_percent`, `sweetener_percent`, `egg_percent`, and `dairy_percent` (ONLY changed keys).
         """
@@ -111,7 +127,10 @@ public enum RecipeAuditPromptBuilder {
         loafCount: Int?,
         input: RecipeInput,
         solved: SolvedRecipe,
-        context: BakingContext
+        context: BakingContext,
+        auditTrajectory: AuditTrajectory? = nil,
+        memoryBrief: String? = nil,
+        latestBakeSummary: String? = nil
     ) -> String {
         let styleTemplate = BreadStyleRegistry.template(for: input.breadStyle)
         let title = recipeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -259,7 +278,7 @@ public enum RecipeAuditPromptBuilder {
         let notesClean = bakerNotes.trimmingCharacters(in: .whitespacesAndNewlines)
 
         var formulaLines: [String] = [
-            "Audit and optimize this \(styleTemplate.displayName) recipe (\(doughTypeDescription)) against \(BreadStyleAIProfileRegistry.profile(for: input.breadStyle).authoritativeBenchmarks) benchmarks.",
+            "Audit this \(styleTemplate.displayName) recipe (\(doughTypeDescription)) against \(BreadStyleAIProfileRegistry.profile(for: input.breadStyle).authoritativeBenchmarks) benchmarks; recommend changes only where genuine technical risks, kinetic mismatches, or goal conflicts exist.",
             "",
             "### 1. Formula & Process",
             "- **Active Bread Style Template:** \(styleTemplate.displayName) (`\(input.breadStyle.rawValue)`)",
@@ -416,7 +435,150 @@ public enum RecipeAuditPromptBuilder {
             """)
         }
 
+        if let bakeAnchor = latestBakeSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !bakeAnchor.isEmpty {
+            sections.append(bakeAnchor)
+        }
+
+        if let mem = memoryBrief?.trimmingCharacters(in: .whitespacesAndNewlines), !mem.isEmpty {
+            sections.append(mem)
+        }
+
+        if let trajectory = auditTrajectory,
+           let lineageBlock = buildAuditLineageSection(
+               trajectory: trajectory,
+               input: input,
+               solved: solved,
+               bakerNotes: bakerNotes,
+               context: context
+           ) {
+            sections.append(lineageBlock)
+        }
+
         return sections.joined(separator: "\n\n")
+    }
+
+    // MARK: - Iterative Audit Lineage, Memory & Bake Log Anchors
+
+    /// Builds a compact (~90–160 token) iterative audit lineage block on Run #2+ so Gemini sees its own
+    /// prior recommendations, applied patches, exogenous shifts, and directional anti-ping-pong locks.
+    public static func buildAuditLineageSection(
+        trajectory: AuditTrajectory,
+        input: RecipeInput,
+        solved: SolvedRecipe,
+        bakerNotes: String,
+        context: BakingContext
+    ) -> String? {
+        guard let latestCP = trajectory.checkpoints.last else { return nil }
+        let currentExogenous = AuditExogenousContext(input: input, context: context)
+        let currentVector = AuditDecisionVector(
+            input: input,
+            solved: solved,
+            bakerNotes: bakerNotes,
+            context: context
+        )
+        let shifts = currentExogenous.shifts(from: latestCP.exogenousContext)
+        let locks = trajectory.activeDirectionalLocks(
+            for: currentExogenous,
+            currentVector: currentVector
+        )
+
+        var lines: [String] = [
+            "### Iterative Audit Lineage & Anti-Ping-Pong Guardrails (Check #\(trajectory.nextRunIndex))",
+            "- **Prior Check (#\(latestCP.runIndex)):** Verdict `\(latestCP.viability.rawValue)` — \(latestCP.verdictSummary)"
+        ]
+
+        if !latestCP.appliedActions.isEmpty {
+            let appliedSummaries = latestCP.appliedActions.map(\.summary).joined(separator: "; ")
+            lines.append("- **Tweaks Applied From Prior Check:** \(appliedSummaries)")
+        } else {
+            let implicitDeltas = AppliedAuditAction.computeDeltas(from: latestCP.submittedVector, to: currentVector)
+            if !implicitDeltas.isEmpty {
+                let diffText = implicitDeltas.prefix(6).map(\.formattedSummary).joined(separator: "; ")
+                lines.append("- **Changes Since Prior Check:** \(diffText)")
+            }
+        }
+
+        if shifts.isEmpty {
+            lines.append("- **Exogenous Constraints & Baker Goals:** UNCHANGED since Check #\(latestCP.runIndex).")
+        } else {
+            lines.append("- **Updated Baker Constraints Since Check #\(latestCP.runIndex):** " + shifts.map(\.summaryText).joined(separator: "; "))
+        }
+
+        if !locks.isEmpty {
+            let orderedLocks = locks.values
+                .sorted { $0.key.rawValue < $1.key.rawValue }
+                .map(\.formattedSummary)
+                .joined(separator: "; ")
+            lines.append("- **Protected Prior Adjustments (Do NOT Reverse Direction):** \(orderedLocks)")
+        }
+
+        if trajectory.hasFormulaPatchWithoutNotesSync {
+            lines.append("- **Partial-Apply Notes Sync Notice:** Baker applied a formula patch above without updating Baker's Notes yet — any old gram weights still quoted in `Current Method / Baker's Notes` are pre-patch artifacts. Align `revised_baking_steps` forward to the new formula weights rather than reverting the formula.")
+        }
+
+        if shifts.isEmpty {
+            lines.append("- **Convergence Directive:** Do NOT undo, bounce back, or flip parameters/phases adjusted in prior checks. If prior adjustments resolved the technical risks and remaining values sit within healthy style/flour deadbands, confirm convergence with `viability: \"optimal\"`, `recommendations: []`, and `revised_baking_steps: null`.")
+        } else {
+            lines.append("- **Adaptation Directive:** Adapt only the parameters genuinely impacted by the updated baker constraints above while keeping unaffected converged parameters stable.")
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    /// Builds a tight, high-relevance Persistent Memory anchor (~60–140 tokens max) for Recipe Check,
+    /// respecting proven kitchen quirks, baker preferences, and active recipe/flour learnings.
+    public static func buildCompactAuditMemoryBrief(
+        store: AgentMemoryStore,
+        memories: [AgentMemoryItem],
+        activeRecipeID: String?,
+        activeFlourIDs: [String],
+        breadStyle: BreadStyleID
+    ) -> String? {
+        let active = memories.filter { !$0.isSuperseded }
+        guard !active.isEmpty else { return nil }
+        guard let brief = store.buildPromptMemoryBrief(
+            activeRecipeID: activeRecipeID,
+            activeFlourIDs: activeFlourIDs,
+            activeBreadStyle: breadStyle,
+            maxChars: 900,
+            in: active
+        ) else {
+            return nil
+        }
+        return brief + "\n- _Respect empirically validated baker preferences and flour/equipment learnings above; do not override them unless mathematically unsafe._"
+    }
+
+    /// Summarizes the latest logged bake for `activeRecipeID` (~50–90 tokens) so pre-bake Recipe Check
+    /// stays anchored to real bench outcomes and any committed AI Bake Coach plan.
+    public static func buildLatestBakeAnchorSummary(for log: BakeLogEntry?) -> String? {
+        guard let log, log.hasObservationsForCoaching else { return nil }
+        var parts: [String] = []
+        if let rating = log.evaluation.overallRating {
+            parts.append("Rated \(rating)/5")
+        }
+        let tags = log.evaluation.conciseTagSummary
+        if !tags.isEmpty {
+            parts.append(tags)
+        }
+        if !log.evaluation.whatWorkedWell.isEmpty {
+            parts.append("Worked well: \(log.evaluation.whatWorkedWell)")
+        }
+        if !log.evaluation.whatToImprove.isEmpty {
+            parts.append("Improve target: \(log.evaluation.whatToImprove)")
+        }
+
+        var lines: [String] = [
+            "### Empirical Bench Anchor From Latest Baker's Log (\(log.displayTitle) · As-Baked: \(log.recipeSnapshot.subtitle))"
+        ]
+        if !parts.isEmpty {
+            lines.append("- **Logged Outcome:** " + parts.joined(separator: " | "))
+        }
+        if let commit = log.coaching?.commitOutcome, !commit.summaryLines.isEmpty {
+            lines.append("- **Committed Post-Bake Coaching Plan (\(commit.badgeLabel)):** " + commit.summaryLines.joined(separator: "; ") + " _(Do NOT reverse these empirically motivated adjustments unless exogenous constraints changed.)_")
+        } else if let rating = log.evaluation.overallRating, rating >= 4, log.evaluation.whatToImprove.isEmpty {
+            lines.append("- **Proven Baseline:** This formula scored \(rating)/5 on the bench — avoid unnecessary speculative edits to parameters matching this proven baseline.")
+        }
+        return lines.count > 1 ? lines.joined(separator: "\n") : nil
     }
 
     // MARK: - Formatting Helpers

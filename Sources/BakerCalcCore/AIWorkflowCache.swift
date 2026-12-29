@@ -83,7 +83,8 @@ public struct RecipeAuditResultCache: Sendable {
                     detail: "0 tokens · unchanged formula"
                 )
             ]),
-            wasRefinedForConsistency: result.wasRefinedForConsistency
+            wasRefinedForConsistency: result.wasRefinedForConsistency,
+            convergenceOutcome: result.convergenceOutcome
         )
     }
 }

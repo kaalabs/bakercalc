@@ -37,6 +37,16 @@ public final class RecipeViewModel {
     // Saved recipes library & sheet state
     public private(set) var savedRecipes: [RecipePreset] = []
     public private(set) var activeRecipeID: String?
+    /// Ephemeral session identifier for unsaved scratch formulas (reset only when starting/clearing/replacing a formula).
+    public private(set) var workingFormulaSessionID: String = UUID().uuidString
+
+    /// Canonical scope key for per-recipe AI Recipe Check convergence trajectories (`saved:<id>` or `session:<uuid>`).
+    public var auditTrajectoryScopeKey: String {
+        AuditTrajectoryStore.makeScopeKey(
+            savedRecipeID: activeRecipeID,
+            workingSessionID: workingFormulaSessionID
+        )
+    }
     public var recipeSavedConfirmation: String?
     public var recipeStoreError: String?
     public var isSaveRecipeSheetPresented: Bool = false
@@ -58,6 +68,7 @@ public final class RecipeViewModel {
 
     let recipeStore: SavedRecipeStore
     let flourStore: FlourDatabaseStore
+    let trajectoryStore: AuditTrajectoryStore
     private var saveConfirmationTask: Task<Void, Never>?
 
     private static let legacyKitchenProfileKey = "bakercalc.recipe.kitchenEnvironmentProfile"
@@ -110,10 +121,12 @@ public final class RecipeViewModel {
 
     public init(
         recipeStore: SavedRecipeStore = .default,
-        flourStore: FlourDatabaseStore = .default
+        flourStore: FlourDatabaseStore = .default,
+        trajectoryStore: AuditTrajectoryStore = .default
     ) {
         self.recipeStore = recipeStore
         self.flourStore = flourStore
+        self.trajectoryStore = trajectoryStore
         self.savedRecipes = (try? recipeStore.loadRecipes()) ?? []
         do {
             self.flourDatabase = try flourStore.loadFlours()
@@ -336,6 +349,7 @@ public final class RecipeViewModel {
 
         let template = BreadStyleRegistry.template(for: style)
         activeRecipeID = nil
+        workingFormulaSessionID = UUID().uuidString
         breadStyle = style
         recipeName = "Untitled \(template.displayName)"
         bakerNotes = ""
@@ -390,6 +404,7 @@ public final class RecipeViewModel {
         styleSwitchBannerStyle = nil
         isQuickTemplatePickerPresented = false
         activeRecipeID = nil
+        workingFormulaSessionID = UUID().uuidString
         breadStyle = preset.style
         recipeName = preset.name
         bakerNotes = preset.notes
@@ -740,10 +755,19 @@ public final class RecipeViewModel {
             savedAt: Date()
         )
 
+        let previousScopeKey = auditTrajectoryScopeKey
+
         do {
             savedRecipes = try recipeStore.upsert(saved)
             recipeName = saved.name
             activeRecipeID = saved.id
+            if overwriteID == nil && !AuditTrajectoryStore.isPersistedScope(previousScopeKey) {
+                trajectoryStore.migrateSession(
+                    from: previousScopeKey,
+                    toSavedRecipeID: saved.id,
+                    recipeName: saved.name
+                )
+            }
             recipeStoreError = nil
             showSavedConfirmation(overwriteID != nil ? "Updated" : "Saved")
             return true
@@ -838,8 +862,10 @@ public final class RecipeViewModel {
     public func deleteSavedRecipe(id: String) -> Bool {
         do {
             savedRecipes = try recipeStore.delete(id: id)
+            trajectoryStore.deleteSavedRecipeHistory(recipeID: id)
             if activeRecipeID == id {
                 activeRecipeID = nil
+                workingFormulaSessionID = UUID().uuidString
             }
             recipeStoreError = nil
             return true
@@ -861,6 +887,7 @@ public final class RecipeViewModel {
 
     public func clearAll(presentTemplatePicker: Bool = false) {
         activeRecipeID = nil
+        workingFormulaSessionID = UUID().uuidString
         styleSwitchBannerStyle = nil
         visibleExtraSlots = []
         recipeName = "Untitled \(activeTemplate.displayName)"
@@ -918,6 +945,7 @@ public final class RecipeViewModel {
     // MARK: - Snapshot & Undo
 
     public struct FormulaSnapshot: Equatable, Sendable {
+        public let workingFormulaSessionID: String
         public let breadStyle: BreadStyleID
         public let inputBasis: InputBasis
         public let yeastType: YeastType
@@ -957,6 +985,7 @@ public final class RecipeViewModel {
 
     public func takeSnapshot() -> FormulaSnapshot {
         FormulaSnapshot(
+            workingFormulaSessionID: workingFormulaSessionID,
             breadStyle: breadStyle,
             inputBasis: inputBasis,
             yeastType: yeastType,
@@ -996,6 +1025,7 @@ public final class RecipeViewModel {
     }
 
     public func restore(from snapshot: FormulaSnapshot) {
+        workingFormulaSessionID = snapshot.workingFormulaSessionID
         breadStyle = snapshot.breadStyle
         inputBasis = snapshot.inputBasis
         yeastType = snapshot.yeastType

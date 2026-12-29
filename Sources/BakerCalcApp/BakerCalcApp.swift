@@ -184,9 +184,15 @@ struct BakerCalcApp: App {
 
                 Button("Run AI Recipe Check Now") {
                     auditViewModel.openInspector(tab: .audit)
-                    auditViewModel.runAudit(for: viewModel)
+                    auditViewModel.runAudit(for: viewModel, bakeLogs: bakeLogViewModel.logs)
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(viewModel.solved.status != .solved || auditViewModel.isRunningAudit)
+
+                Button("Run Fresh Unanchored Recipe Check") {
+                    auditViewModel.openInspector(tab: .audit)
+                    auditViewModel.runFreshBaselineAudit(for: viewModel, bakeLogs: bakeLogViewModel.logs)
+                }
                 .disabled(viewModel.solved.status != .solved || auditViewModel.isRunningAudit)
 
                 Divider()

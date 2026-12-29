@@ -273,15 +273,20 @@ public enum ModelRoutingPlan {
     }
 
     /// Stage 1 of AI Recipe Check: Deep multi-dimensional baking science & math audit.
+    /// Preserves `stickyTrajectoryModel` across iterative re-checks on the same recipe so model-tier handoff
+    /// (e.g. `Carbon -> Neon` after hydration drops from `80% -> 77%`) never introduces conflicting priors mid-convergence.
     public static func recipeAudit(
         mode: AIModelRoutingMode,
-        isComplexFormula: Bool = false
+        isComplexFormula: Bool = false,
+        stickyTrajectoryModel: GeminiAuditModel? = nil
     ) -> WorkflowStageConfig {
         switch mode {
         case .bestFit:
-            return isComplexFormula
-                ? WorkflowStageConfig(model: .carbon, thinkingLevel: "medium")
-                : WorkflowStageConfig(model: .neon, thinkingLevel: "medium")
+            let baseModel: GeminiAuditModel = isComplexFormula ? .carbon : .neon
+            if let sticky = stickyTrajectoryModel, Self.tierRank(sticky) > Self.tierRank(baseModel) {
+                return WorkflowStageConfig(model: sticky, thinkingLevel: "medium")
+            }
+            return WorkflowStageConfig(model: baseModel, thinkingLevel: "medium")
         case .fastFreeTier:
             return WorkflowStageConfig(model: .helium, thinkingLevel: isComplexFormula ? "high" : "medium")
         case .manualCarbon:

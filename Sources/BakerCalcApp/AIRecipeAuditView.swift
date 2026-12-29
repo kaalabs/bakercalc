@@ -66,7 +66,16 @@ struct AIRecipeAuditView: View {
                         if let auditResult = auditVM.result {
                             verdictCard(report: auditResult.report)
                             benchmarksCard(benchmarks: auditResult.report.benchmarks)
-                            recommendationsSection(recommendations: auditResult.report.sortedRecommendations)
+
+                            if auditVM.canApplyCombinedFormulaAndNotes(for: recipeVM) {
+                                synchronizedApplyBanner
+                            }
+
+                            if auditResult.report.sortedRecommendations.isEmpty {
+                                convergedBenchReadyCard(report: auditResult.report)
+                            } else {
+                                recommendationsSection(recommendations: auditResult.report.sortedRecommendations)
+                            }
 
                             if !auditResult.report.missingVariables.isEmpty {
                                 missingVariablesCard(items: auditResult.report.missingVariables)
@@ -151,6 +160,38 @@ struct AIRecipeAuditView: View {
                 .buttonStyle(.plain)
                 .disabled(auditVM.isSendingCoaching)
                 .help("Re-run fresh AI diagnosis after editing your bake log or photos")
+            } else if auditVM.activeTab == .audit,
+                      let traj = auditVM.currentTrajectory(for: recipeVM),
+                      traj.hasPriorCheckpoints {
+                Menu {
+                    Button {
+                        auditVM.runFreshBaselineAudit(for: recipeVM, bakeLogs: bakeLogVM.logs)
+                    } label: {
+                        Label("Run Fresh Unanchored Check", systemImage: "sparkles")
+                    }
+                    .disabled(recipeVM.solved.status != .solved || auditVM.isRunningAudit)
+
+                    Button(role: .destructive) {
+                        auditVM.resetAuditBaseline(for: recipeVM)
+                    } label: {
+                        Label("Reset Convergence Baseline", systemImage: "arrow.counterclockwise")
+                    }
+                    .disabled(auditVM.isRunningAudit)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.auditTeal)
+                        Text("Check #\(traj.completedRunCount)")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.auditTeal.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Anti-ping-pong convergence tracking active — click to reset baseline or run an unanchored check")
             }
         }
         .padding(.horizontal, 14)
@@ -444,7 +485,7 @@ struct AIRecipeAuditView: View {
 
             HStack(spacing: 8) {
                 Button("Retry") {
-                    auditVM.runAudit(for: recipeVM)
+                    auditVM.runAudit(for: recipeVM, bakeLogs: bakeLogVM.logs)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -526,31 +567,78 @@ struct AIRecipeAuditView: View {
     // MARK: - Run / Cancel CTA
 
     private func runActionBar(solved: SolvedRecipe, isStale: Bool) -> some View {
-        HStack(spacing: 10) {
-            if auditVM.isRunningAudit {
-                Button(role: .destructive) {
-                    auditVM.cancelAudit()
-                } label: {
-                    Label("Cancel Check", systemImage: "stop.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-            } else {
-                Button {
-                    auditVM.runAudit(for: recipeVM)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text(auditVM.result == nil ? "Run AI Recipe Check" : (isStale ? "Re-run AI Check (Recipe or Env Updated)" : "Re-run AI Check"))
-                            .fontWeight(.semibold)
+        let isDifferentRecipe = auditVM.isDifferentRecipeSinceAudit(recipeVM: recipeVM)
+        let onlyAppliedAIChanges = auditVM.hasOnlyAppliedAIChangesSinceAudit(recipeVM: recipeVM)
+        let ctaTitle: String = {
+            if auditVM.result == nil || isDifferentRecipe {
+                return "Run AI Recipe Check"
+            }
+            if onlyAppliedAIChanges {
+                return "Verify Applied Tweaks"
+            }
+            if isStale {
+                return "Re-run AI Check (Recipe or Env Updated)"
+            }
+            return "Re-run AI Check"
+        }()
+        let ctaIcon = onlyAppliedAIChanges ? "checkmark.shield.fill" : "sparkles"
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                if auditVM.isRunningAudit {
+                    Button(role: .destructive) {
+                        auditVM.cancelAudit()
+                    } label: {
+                        Label("Cancel Check", systemImage: "stop.circle")
+                            .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                } else {
+                    Button {
+                        auditVM.runAudit(for: recipeVM, bakeLogs: bakeLogVM.logs)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: ctaIcon)
+                            Text(ctaTitle)
+                                .fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(onlyAppliedAIChanges ? .auditTeal : .auditAmber)
+                    .controlSize(.large)
+                    .disabled(solved.status != .solved)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.auditAmber)
-                .controlSize(.large)
-                .disabled(solved.status != .solved)
+            }
+
+            if let traj = auditVM.currentTrajectory(for: recipeVM), traj.hasPriorCheckpoints {
+                HStack(spacing: 6) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.auditTeal)
+                    let persistedSuffix = AuditTrajectoryStore.isPersistedScope(traj.scopeKey) ? " · saved" : ""
+                    let guardSuffix: String = {
+                        guard !isDifferentRecipe,
+                              let outcome = auditVM.result?.convergenceOutcome,
+                              !outcome.suppressedRecommendationTitles.isEmpty else {
+                            return ""
+                        }
+                        let c = outcome.suppressedRecommendationTitles.count
+                        return " · filtered \(c) ping-pong/micro tweak\(c == 1 ? "" : "s")"
+                    }()
+                    Text("Convergence guard · \(traj.completedRunCount) check\(traj.completedRunCount == 1 ? "" : "s") tracked\(persistedSuffix)\(guardSuffix)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Reset Baseline") {
+                        auditVM.resetAuditBaseline(for: recipeVM)
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
+                    .disabled(auditVM.isRunningAudit)
+                }
+                .padding(.horizontal, 4)
             }
         }
     }
@@ -809,7 +897,77 @@ struct AIRecipeAuditView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
     }
 
-    // MARK: - 3. Prioritized Recommendations
+    // MARK: - 3. Synchronized Apply, Converged State & Prioritized Recommendations
+
+    private var synchronizedApplyBanner: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                .font(.title3)
+                .foregroundStyle(Color.auditAmber)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Keep Formula & Baker's Notes Synchronized")
+                    .font(.caption.weight(.semibold))
+                Text("Apply recommended formula percentages and updated phased steps together so gram weights stay aligned.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer()
+
+            Button {
+                auditVM.applyAllFormulaPatchesAndRevisedNotes(to: recipeVM)
+            } label: {
+                Label("Apply Formula & Notes", systemImage: "wand.and.stars")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.auditAmber)
+            .controlSize(.small)
+        }
+        .padding(11)
+        .background(Color.auditAmber.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditAmber.opacity(0.35), lineWidth: 1))
+    }
+
+    private func convergedBenchReadyCard(report: RecipeAuditReport) -> some View {
+        let isOptimal = report.verdict.viability == .optimal
+        let accent: Color = isOptimal ? .green : .auditTeal
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                Image(systemName: "checkmark.seal.fill")
+                    .foregroundStyle(accent)
+                    .font(.subheadline)
+                Text("Formula Converged & Bench-Ready")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("0 pre-bake tweaks needed")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(accent)
+            }
+
+            Text("Baker's math, flour rheology, and fermentation kinetics sit within healthy style deadbands without conflicting trade-offs. Bake this baseline and record actual bench observations in Baker's Log before making further adjustments.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button {
+                    bakeLogVM.startNewLogFromWorkspace(recipeVM: recipeVM)
+                } label: {
+                    Label("Log a Bake in Baker's Log", systemImage: "list.clipboard")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+            }
+        }
+        .padding(13)
+        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(accent.opacity(0.35), lineWidth: 1))
+    }
 
     private func recommendationsSection(recommendations: [AuditRecommendation]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -831,6 +989,8 @@ struct AIRecipeAuditView: View {
 
     private func recommendationCard(_ rec: AuditRecommendation) -> some View {
         let priorityColor = color(for: rec.priority)
+        let isApplied = auditVM.appliedRecommendationIDs.contains(rec.id)
+        let isSameRecipe = !auditVM.isDifferentRecipeSinceAudit(recipeVM: recipeVM)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
@@ -846,6 +1006,15 @@ struct AIRecipeAuditView: View {
                     .foregroundStyle(.secondary)
 
                 Spacer()
+
+                if isApplied && isSameRecipe {
+                    Label("Applied", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.auditTeal.opacity(0.15), in: Capsule())
+                        .foregroundStyle(Color.auditTeal)
+                }
             }
 
             Text(rec.title)
@@ -884,14 +1053,26 @@ struct AIRecipeAuditView: View {
                             .font(.caption.monospacedDigit().weight(.medium))
                     }
                     Spacer()
-                    Button {
-                        auditVM.applyRecommendationPatch(patch, title: rec.title, to: recipeVM)
-                    } label: {
-                        Label("Apply", systemImage: "wand.and.stars")
+                    if isApplied && isSameRecipe {
+                        Label("Applied", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.auditTeal)
+                    } else {
+                        Button {
+                            auditVM.applyRecommendationPatch(
+                                patch,
+                                recommendationID: rec.id,
+                                title: rec.title,
+                                to: recipeVM
+                            )
+                        } label: {
+                            Label("Apply", systemImage: "wand.and.stars")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.auditAmber)
+                        .controlSize(.small)
+                        .disabled(!isSameRecipe)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.auditAmber)
-                    .controlSize(.small)
                 }
             }
         }
@@ -958,20 +1139,33 @@ struct AIRecipeAuditView: View {
     // MARK: - 5. Revised Baker's Notes
 
     private func revisedNotesCard(steps: [BakingProcessStep]?, formattedNotes: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isSameRecipe = !auditVM.isDifferentRecipeSinceAudit(recipeVM: recipeVM)
+        let notesAlreadyActive = isSameRecipe && (
+            auditVM.isRevisedNotesApplied
+                || recipeVM.bakerNotes.trimmingCharacters(in: .whitespacesAndNewlines) == formattedNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("REVISED BAKER'S NOTES")
                     .font(.caption2.weight(.bold))
                     .foregroundStyle(Color.auditAmber)
                 Spacer()
-                Button {
-                    auditVM.applyRevisedBakersNotes(formattedNotes, to: recipeVM)
-                } label: {
-                    Label("Use as Baker's Notes", systemImage: "square.and.pencil")
+                if notesAlreadyActive {
+                    Label("Active in Baker's Notes", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.auditTeal)
+                } else {
+                    Button {
+                        auditVM.applyRevisedBakersNotes(formattedNotes, to: recipeVM)
+                    } label: {
+                        Label("Use as Baker's Notes", systemImage: "square.and.pencil")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!isSameRecipe)
+                    .help("Replaces Baker's Notes on the left so the revised phased process prints on your A5 bench sheet")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Replaces Baker's Notes on the left so the revised phased process prints on your A5 bench sheet")
             }
 
             if let steps, !steps.isEmpty {

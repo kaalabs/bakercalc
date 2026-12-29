@@ -1013,7 +1013,7 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                         ],
                         "biggest_risk": [
                             "type": "string",
-                            "description": "Single biggest technical risk (1 sentence)."
+                            "description": "Single main bench execution watch-out or technical risk (1 sentence; when optimal, note a practical bench cue rather than inventing a formula flaw)."
                         ]
                     ],
                     "required": ["summary", "viability", "math_checks_out", "math_verification_note", "biggest_risk"]
@@ -1036,7 +1036,7 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                 ],
                 "recommendations": [
                     "type": "array",
-                    "description": "3-5 prioritized recommendations ordered highest impact first.",
+                    "description": "0-5 prioritized recommendations ordered highest impact first. Return [] when the formula and process are already optimal/converged within style & flour deadbands — NEVER invent marginal or stylistic tweaks to fill a list.",
                     "items": [
                         "type": "object",
                         "properties": [
@@ -1081,7 +1081,7 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                 ],
                 "revised_baking_steps": [
                     "type": ["array", "null"],
-                    "description": "4-7 concise formal baking phases for an A5 bench sheet, or null if no process changes needed.",
+                    "description": "4-7 concise formal baking phases for an A5 bench sheet when substantive process updates are needed, or null if current Baker's Notes are already aligned.",
                     "items": [
                         "type": "object",
                         "properties": [
@@ -1287,9 +1287,14 @@ public struct RecipeAuditResult: Equatable, Sendable {
     public let elapsedSeconds: Double
     public let modelTrace: WorkflowModelTrace
     public let wasRefinedForConsistency: Bool
+    public let convergenceOutcome: AuditConvergenceOutcome?
 
     public var isCompleted: Bool {
         status == "completed" && !interactionId.isEmpty
+    }
+
+    public var isConvergedOptimal: Bool {
+        report.verdict.viability == .optimal && report.recommendations.isEmpty
     }
 
     public init(
@@ -1301,7 +1306,8 @@ public struct RecipeAuditResult: Equatable, Sendable {
         usage: AuditUsageStats?,
         elapsedSeconds: Double,
         modelTrace: WorkflowModelTrace? = nil,
-        wasRefinedForConsistency: Bool = false
+        wasRefinedForConsistency: Bool = false,
+        convergenceOutcome: AuditConvergenceOutcome? = nil
     ) {
         self.interactionId = interactionId
         self.status = status
@@ -1314,6 +1320,7 @@ public struct RecipeAuditResult: Equatable, Sendable {
             WorkflowStageTrace(stageLabel: "Audit", modelName: model.displayName, modelCode: model.rawValue)
         ])
         self.wasRefinedForConsistency = wasRefinedForConsistency
+        self.convergenceOutcome = convergenceOutcome
     }
 }
 
