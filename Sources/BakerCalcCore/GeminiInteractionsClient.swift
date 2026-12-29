@@ -1020,11 +1020,38 @@ public final class GeminiInteractionsClient: Sendable {
         return body
     }
 
+    /// Serializes a text prompt plus optional inline base64 images into an Interactions API `v1` `input` value.
+    /// Returns a plain `String` when `images` is empty so text-only requests preserve compact string serialization.
+    public static func makeMultimodalInputPayload(
+        text: String,
+        images: [InteractionInputImage] = []
+    ) -> Any {
+        guard !images.isEmpty else {
+            return text
+        }
+        var blocks: [[String: Any]] = []
+        if !text.isEmpty {
+            blocks.append(["type": "text", "text": text])
+        }
+        for image in images where !image.base64Data.isEmpty {
+            if !image.label.isEmpty {
+                blocks.append(["type": "text", "text": image.label])
+            }
+            blocks.append([
+                "type": "image",
+                "data": image.base64Data,
+                "mime_type": image.mimeType
+            ])
+        }
+        return blocks.isEmpty ? text : blocks
+    }
+
     public static func makeFollowUpRequestBody(
         model: GeminiAuditModel,
         previousInteractionId: String?,
         systemInstruction: String,
         question: String,
+        images: [InteractionInputImage] = [],
         thinkingLevel: String? = nil,
         enableWebGrounding: Bool = false,
         includeThinkingSummaries: Bool = true,
@@ -1042,7 +1069,7 @@ public final class GeminiInteractionsClient: Sendable {
         var body: [String: Any] = [
             "model": model.rawValue,
             "system_instruction": systemInstruction,
-            "input": question,
+            "input": makeMultimodalInputPayload(text: question, images: images),
             "stream": true,
             "store": true,
             "generation_config": genConfig
@@ -1060,13 +1087,14 @@ public final class GeminiInteractionsClient: Sendable {
     }
 
     /// Builds an Interactions API `v1` request body for an agentic turn supporting combined built-in tools
-    /// (`google_search`, `url_context`) + custom `function` declarations, and either a text prompt or
-    /// `function_result` continuation array chained via `previous_interaction_id`.
+    /// (`google_search`, `url_context`) + custom `function` declarations, optional inline base64 images, and either
+    /// a text prompt or `function_result` continuation array chained via `previous_interaction_id`.
     public static func makeAgenticTurnRequestBody(
         model: GeminiAuditModel,
         previousInteractionId: String?,
         systemInstruction: String,
         textInput: String? = nil,
+        images: [InteractionInputImage] = [],
         functionResults: [AgentFunctionResult]? = nil,
         tools: [[String: Any]] = [],
         thinkingLevel: String? = nil,
@@ -1088,7 +1116,7 @@ public final class GeminiInteractionsClient: Sendable {
         if let functionResults, !functionResults.isEmpty {
             inputValue = functionResults.map { $0.toInteractionsInputObject() }
         } else {
-            inputValue = textInput ?? ""
+            inputValue = makeMultimodalInputPayload(text: textInput ?? "", images: images)
         }
 
         var body: [String: Any] = [
@@ -1113,6 +1141,7 @@ public final class GeminiInteractionsClient: Sendable {
         previousInteractionId: String?,
         systemInstruction: String,
         input: String,
+        images: [InteractionInputImage] = [],
         thinkingLevel: String? = nil,
         enableWebGrounding: Bool = false,
         includeThinkingSummaries: Bool = true,
@@ -1123,6 +1152,7 @@ public final class GeminiInteractionsClient: Sendable {
             previousInteractionId: previousInteractionId,
             systemInstruction: systemInstruction,
             question: input,
+            images: images,
             thinkingLevel: thinkingLevel,
             enableWebGrounding: enableWebGrounding,
             includeThinkingSummaries: includeThinkingSummaries,

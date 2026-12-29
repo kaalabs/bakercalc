@@ -129,6 +129,9 @@ public protocol AgentWorkspaceGateway: Sendable {
         turnGroupID: String
     ) async throws -> AgentMutationOutcome<KitchenEnvironmentProfile>
 
+    // Baker's Logs
+    func allBakeLogs() async -> [BakeLogEntry]
+
     // Persistent Memory
     func allMemories() async -> [AgentMemoryItem]
     func saveMemory(_ item: AgentMemoryItem, turnGroupID: String) async throws -> AgentMutationOutcome<AgentMemoryItem>
@@ -327,23 +330,28 @@ public actor DiskAgentWorkspaceGateway: AgentWorkspaceGateway {
     private let flourStore: FlourDatabaseStore
     private let recipeStore: SavedRecipeStore
     private let memoryStore: AgentMemoryStore
+    private let bakeLogStore: BakeLogStore?
     private var flours: [FlourProfile]
     private var recipes: [RecipePreset]
     private var memories: [AgentMemoryItem]
+    private var bakeLogs: [BakeLogEntry]
     private var workspace: ActiveWorkspaceState
 
     public init(
         flourStore: FlourDatabaseStore,
         recipeStore: SavedRecipeStore,
         memoryStore: AgentMemoryStore,
+        bakeLogStore: BakeLogStore? = nil,
         initialWorkspace: ActiveWorkspaceState? = nil
     ) {
         self.flourStore = flourStore
         self.recipeStore = recipeStore
         self.memoryStore = memoryStore
+        self.bakeLogStore = bakeLogStore
         self.flours = (try? flourStore.loadFlours()) ?? []
         self.recipes = (try? recipeStore.loadRecipes()) ?? []
         self.memories = (try? memoryStore.loadMemories()) ?? []
+        self.bakeLogs = (try? bakeLogStore?.loadLogs()) ?? []
         if let initialWorkspace {
             self.workspace = initialWorkspace
         } else {
@@ -526,6 +534,13 @@ public actor DiskAgentWorkspaceGateway: AgentWorkspaceGateway {
         let profile = KitchenEnvironmentProfile(from: workspace.bakingContext)
         workspace.kitchenProfile = profile
         return AgentMutationOutcome(value: profile, summary: "Updated kitchen environment defaults")
+    }
+
+    public func allBakeLogs() async -> [BakeLogEntry] {
+        if let bakeLogStore, let fresh = try? bakeLogStore.loadLogs() {
+            bakeLogs = fresh
+        }
+        return bakeLogs
     }
 
     public func allMemories() async -> [AgentMemoryItem] { memories }

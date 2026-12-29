@@ -804,6 +804,43 @@ public struct BakerConsultantProposal: Codable, Equatable, Identifiable, Sendabl
             "required": ["proposals"]
         ]
     }
+
+    /// Pruned JSON Schema for Stage 2 of AI Bake Coaching: extracts both actionable `proposals` (when flagged by
+    /// Decision 2) AND 2–3 concise `suggested_replies` from the baker's perspective to keep coaching interactive.
+    public static func prunedCoachingEnvelopeJsonSchema(
+        includeProposals: Bool,
+        includeFormula: Bool,
+        includeMetadata: Bool,
+        includeProcess: Bool
+    ) -> [String: Any] {
+        var rootProps: [String: Any] = [
+            "suggested_replies": [
+                "type": "array",
+                "description": "2 to 3 short clickable replies (4-11 words each) from the baker's perspective responding to the coach's question or choosing among trade-offs.",
+                "items": ["type": "string"]
+            ]
+        ]
+        var rootRequired: [String] = ["suggested_replies"]
+
+        if includeProposals {
+            let base = prunedEnvelopeJsonSchema(
+                includeFormula: includeFormula,
+                includeMetadata: includeMetadata,
+                includeProcess: includeProcess
+            )
+            if let props = base["properties"] as? [String: Any],
+               let proposalsSchema = props["proposals"] {
+                rootProps["proposals"] = proposalsSchema
+                rootRequired.append("proposals")
+            }
+        }
+
+        return [
+            "type": "object",
+            "properties": rootProps,
+            "required": rootRequired
+        ]
+    }
 }
 
 // MARK: - Streaming & Final Proposal Block Parser
@@ -903,7 +940,23 @@ public enum BakerChatResponseParser {
     }
 
     private struct ProposalEnvelope: Codable {
-        let proposals: [BakerConsultantProposal]
+        let proposals: [BakerConsultantProposal]?
+        let suggestedReplies: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case proposals
+            case suggestedReplies = "suggested_replies"
+        }
+    }
+
+    public struct CoachingExtractionOutput: Equatable, Sendable {
+        public let proposals: [BakerConsultantProposal]
+        public let suggestedReplies: [String]
+
+        public init(proposals: [BakerConsultantProposal] = [], suggestedReplies: [String] = []) {
+            self.proposals = proposals
+            self.suggestedReplies = suggestedReplies
+        }
     }
 
     public static func decodeProposals(from jsonString: String) -> [BakerConsultantProposal] {
@@ -912,8 +965,9 @@ public enum BakerChatResponseParser {
         }
 
         let decoder = JSONDecoder()
-        if let envelope = try? decoder.decode(ProposalEnvelope.self, from: data) {
-            return envelope.proposals.filter(\.hasAnyChanges)
+        if let envelope = try? decoder.decode(ProposalEnvelope.self, from: data),
+           let proposals = envelope.proposals {
+            return proposals.filter(\.hasAnyChanges)
         }
         if let array = try? decoder.decode([BakerConsultantProposal].self, from: data) {
             return array.filter(\.hasAnyChanges)
@@ -922,6 +976,29 @@ public enum BakerChatResponseParser {
             return [single]
         }
         return []
+    }
+
+    public static func decodeCoachingExtraction(from jsonString: String) -> CoachingExtractionOutput {
+        guard !jsonString.isEmpty, let data = jsonString.data(using: .utf8) else {
+            return CoachingExtractionOutput()
+        }
+        let decoder = JSONDecoder()
+        if let envelope = try? decoder.decode(ProposalEnvelope.self, from: data) {
+            let proposals = (envelope.proposals ?? []).filter(\.hasAnyChanges)
+            var seen = Set<String>()
+            let replies = (envelope.suggestedReplies ?? []).compactMap { raw -> String? in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.count <= 90, seen.insert(trimmed.lowercased()).inserted else {
+                    return nil
+                }
+                return trimmed
+            }
+            return CoachingExtractionOutput(
+                proposals: proposals,
+                suggestedReplies: Array(replies.prefix(3))
+            )
+        }
+        return CoachingExtractionOutput(proposals: decodeProposals(from: jsonString), suggestedReplies: [])
     }
 
     private static func findOpeningFenceRange(in text: String) -> Range<String.Index>? {
@@ -977,13 +1054,14 @@ public struct BakerChatHistoryTurn: Equatable, Sendable {
     }
 }
 
-/// Completed result returned by `GeminiInteractionsClient.sendConsultantChat`.
+/// Completed result returned by `GeminiInteractionsClient.sendConsultantChat` or `sendBakeCoachingTurnWithBestFit`.
 public struct BakerChatResult: Equatable, Sendable {
     public let interactionId: String
     public let status: String
     public let rawText: String
     public let displayText: String
     public let proposals: [BakerConsultantProposal]
+    public let suggestedReplies: [String]
     public let thoughtSummary: String?
     public let usage: AuditUsageStats?
     public let modelUsed: GeminiAuditModel?
@@ -1001,6 +1079,7 @@ public struct BakerChatResult: Equatable, Sendable {
         rawText: String,
         displayText: String,
         proposals: [BakerConsultantProposal],
+        suggestedReplies: [String] = [],
         thoughtSummary: String?,
         usage: AuditUsageStats?,
         modelUsed: GeminiAuditModel? = nil,
@@ -1013,6 +1092,7 @@ public struct BakerChatResult: Equatable, Sendable {
         self.rawText = rawText
         self.displayText = displayText
         self.proposals = proposals
+        self.suggestedReplies = suggestedReplies
         self.thoughtSummary = thoughtSummary
         self.usage = usage
         self.modelUsed = modelUsed

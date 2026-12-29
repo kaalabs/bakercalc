@@ -8,6 +8,7 @@ struct AgenticChatTests {
     private func makeIsolatedEnvironment() -> (
         gateway: DiskAgentWorkspaceGateway,
         memoryStore: AgentMemoryStore,
+        bakeLogStore: BakeLogStore,
         dispatcher: AgentToolDispatcher
     ) {
         let dir = FileManager.default.temporaryDirectory
@@ -15,7 +16,13 @@ struct AgenticChatTests {
         let flourStore = FlourDatabaseStore(fileURL: dir.appendingPathComponent("flours.json"))
         let recipeStore = SavedRecipeStore(fileURL: dir.appendingPathComponent("recipes.json"))
         let memoryStore = AgentMemoryStore(fileURL: dir.appendingPathComponent("memory.json"))
-        let gateway = DiskAgentWorkspaceGateway(flourStore: flourStore, recipeStore: recipeStore, memoryStore: memoryStore)
+        let bakeLogStore = BakeLogStore(fileURL: dir.appendingPathComponent("bake-logs.json"))
+        let gateway = DiskAgentWorkspaceGateway(
+            flourStore: flourStore,
+            recipeStore: recipeStore,
+            memoryStore: memoryStore,
+            bakeLogStore: bakeLogStore
+        )
         let dispatcher = AgentToolDispatcher(
             gateway: gateway,
             memoryStore: memoryStore,
@@ -23,7 +30,7 @@ struct AgenticChatTests {
             enableWebAccess: true,
             enableMemory: true
         )
-        return (gateway, memoryStore, dispatcher)
+        return (gateway, memoryStore, bakeLogStore, dispatcher)
     }
 
     // MARK: - 1. SSE Streaming Function Calls (Parallel + Combined Google Search)
@@ -95,7 +102,7 @@ struct AgenticChatTests {
 
     @Test("Agent Tool Dispatcher Executes Full Flour DB, Recipe DB, Workspace, and Baker Math Operations")
     func fullDatabaseAndWorkspaceTools() async throws {
-        let (gateway, _, dispatcher) = makeIsolatedEnvironment()
+        let (gateway, _, _, dispatcher) = makeIsolatedEnvironment()
         let groupID = "turn-1"
 
         // 1. Create a new flour
@@ -212,7 +219,7 @@ struct AgenticChatTests {
 
     @Test("list_flours Returns All Catalog Flours in One Compact Call and search_flours Paginates Cleanly")
     func listFloursAndPagination() async throws {
-        let (gateway, _, dispatcher) = makeIsolatedEnvironment()
+        let (gateway, _, _, dispatcher) = makeIsolatedEnvironment()
         let totalCatalog = (await gateway.allFlours()).count
         #expect(totalCatalog >= 80)
 
@@ -267,12 +274,12 @@ struct AgenticChatTests {
         #expect(AgenticChatRunner.classifyToolScope("add Caputo Red to my flour database") == .full)
         #expect(AgenticChatRunner.classifyToolScope("compare my flours and suggest a blend") == .full)
 
-        // 4. Consolidated tool counts stay lean (<= 18 total tools in full mode, 0 in activeRecipeDirect, <= 5 in localDatabaseReadOnly)
+        // 4. Consolidated tool counts stay lean (<= 19 total tools in full mode, 0 in activeRecipeDirect, <= 6 in localDatabaseReadOnly)
         let fullTools = AgentToolCatalog.buildInteractionsTools(enableWebAccess: true, enableMemory: true, scope: .full)
-        #expect(fullTools.count <= 18)
+        #expect(fullTools.count <= 19)
         #expect(AgentToolCatalog.buildInteractionsTools(enableWebAccess: true, enableMemory: true, scope: .activeRecipeDirect).isEmpty)
         let readTools = AgentToolCatalog.buildInteractionsTools(enableWebAccess: true, enableMemory: true, scope: .localDatabaseReadOnly)
-        #expect(readTools.count == 5)
+        #expect(readTools.count == 6)
 
         // 5. Call-aware plan gating treats workspace_recipe(action: "get") as read-only and gates mutations
         #expect(AgentToolCatalog.requiresPlanApproval(for: AgentFunctionCall(id: "g1", name: AgentToolCatalog.Name.workspaceRecipe, arguments: ["action": .string("get")])) == false)
@@ -283,7 +290,7 @@ struct AgenticChatTests {
 
     @Test("Flour Classification Search Matches T110/Type 110 Strictly and Rejects Type 1050 Notes Mentions & Type 1100")
     func flourClassificationSearchPrecision() async throws {
-        let (gateway, _, dispatcher) = makeIsolatedEnvironment()
+        let (gateway, _, _, dispatcher) = makeIsolatedEnvironment()
 
         // Add a German Type 1050 flour whose notes mention "comparable to French T110" (exact user bug scenario!)
         _ = try await gateway.createFlour(
@@ -350,7 +357,7 @@ struct AgenticChatTests {
 
     @Test("Structural Local Search: Diacritic Folding, Word Boundaries, Grain/Country Normalization, and Recipe Notes Separation")
     func structuralLocalSearchPrecision() async throws {
-        let (gateway, _, dispatcher) = makeIsolatedEnvironment()
+        let (gateway, _, _, dispatcher) = makeIsolatedEnvironment()
 
         // Seed targeted flours covering accents, compound words, grain types, countries, and notes
         _ = try await gateway.createFlour(
@@ -542,7 +549,7 @@ struct AgenticChatTests {
 
     @Test("Direct Active-Recipe Question Injects Fresh Live Context With Zero Tools for Instant 1-Turn Answer")
     func directActiveRecipeQuestionUsesZeroTools() async throws {
-        let (_, _, dispatcher) = makeIsolatedEnvironment()
+        let (_, _, _, dispatcher) = makeIsolatedEnvironment()
         let host = "agent-active-\(UUID().uuidString.prefix(8).lowercased()).test"
         let mockURL = URL(string: "https://\(host)/v1/interactions")!
         let recorder = MockRequestCounter()
@@ -582,7 +589,7 @@ struct AgenticChatTests {
 
     @Test("Agentic Runner Pauses Once for End-to-End Plan Approval Then Executes Dependent Mutations Uninterrupted")
     func endToEndPlanConfirmationFlow() async throws {
-        let (gateway, _, dispatcher) = makeIsolatedEnvironment()
+        let (gateway, _, _, dispatcher) = makeIsolatedEnvironment()
         let host = "agent-loop-\(UUID().uuidString.prefix(8).lowercased()).test"
         let mockURL = URL(string: "https://\(host)/v1/interactions")!
 
@@ -684,9 +691,79 @@ struct AgenticChatTests {
         }
     }
 
+    @Test("list_bake_logs Filters by recipe_id or Keyword Query and Fetches Full Details by id")
+    func listBakeLogsToolExecution() async throws {
+        let (_, _, bakeLogStore, dispatcher) = makeIsolatedEnvironment()
+
+        let snapA = BakedRecipeSnapshot(
+            recipeName: "Country Sourdough",
+            input: RecipeInput(flourGrams: 1000, waterPercent: 75, levainPercent: 20, saltPercent: 2)
+        )
+        let snapB = BakedRecipeSnapshot(
+            recipeName: "French Baguette",
+            input: RecipeInput(flourGrams: 500, waterPercent: 68, yeastPercent: 0.4, saltPercent: 2)
+        )
+
+        var logA = BakeLogEntry(
+            id: "log-country-1",
+            recipeID: "rec-country",
+            bakeNumber: 1,
+            title: "Winter Cold Kitchen",
+            recipeSnapshot: snapA,
+            temperatures: BakeTemperaturesLog(finalDoughTempC: "23.5°C"),
+            evaluation: BakeEvaluation(overallRating: 4, crumb: .open, whatToImprove: "Extend bulk by 30m")
+        )
+        logA.coaching = BakeCoachingRecord(
+            commitOutcome: CoachingCommitOutcome(
+                kind: .updatedRecipeInPlace,
+                targetRecipeID: "rec-country",
+                targetRecipeName: "Country Sourdough",
+                summaryLines: ["Water Temp: 28°C → 33°C"]
+            )
+        )
+        let logB = BakeLogEntry(
+            id: "log-baguette-1",
+            recipeID: "rec-baguette",
+            bakeNumber: 1,
+            title: "Crisp Evening Bake",
+            recipeSnapshot: snapB,
+            evaluation: BakeEvaluation(overallRating: 5, crust: .crisp)
+        )
+
+        try bakeLogStore.saveLogs([logA, logB])
+
+        // Filter by recipe_id
+        let filteredRes = await dispatcher.execute(
+            call: AgentFunctionCall(
+                id: "bl-1",
+                name: AgentToolCatalog.Name.listBakeLogs,
+                arguments: ["recipe_id": .string("rec-country")]
+            ),
+            turnGroupID: "t-logs"
+        )
+        #expect(!filteredRes.isError)
+        let filteredObj = try #require(JSONSerialization.jsonObject(with: Data(filteredRes.resultText.utf8)) as? [String: Any])
+        #expect(filteredObj["matched_count"] as? Int == 1)
+
+        // Lookup full details by id
+        let fullRes = await dispatcher.execute(
+            call: AgentFunctionCall(
+                id: "bl-2",
+                name: AgentToolCatalog.Name.listBakeLogs,
+                arguments: ["id": .string("log-country-1")]
+            ),
+            turnGroupID: "t-logs"
+        )
+        #expect(!fullRes.isError)
+        let fullObj = try #require(JSONSerialization.jsonObject(with: Data(fullRes.resultText.utf8)) as? [String: Any])
+        #expect(fullObj["recipe_name"] as? String == "Country Sourdough")
+        let coachingObj = try #require(fullObj["coaching_outcome"] as? [String: Any])
+        #expect((coachingObj["adjustments"] as? [String]) == ["Water Temp: 28°C → 33°C"])
+    }
+
     @Test("Safety Net Gates Unapproved Direct Mutations and Respects User Cancellation")
     func safetyNetBlocksUnapprovedMutationsOnCancel() async throws {
-        let (gateway, _, dispatcher) = makeIsolatedEnvironment()
+        let (gateway, _, _, dispatcher) = makeIsolatedEnvironment()
         let host = "agent-cancel-\(UUID().uuidString.prefix(8).lowercased()).test"
         let mockURL = URL(string: "https://\(host)/v1/interactions")!
 

@@ -27,8 +27,9 @@ public enum AgentToolCatalog {
         public static let deleteFlour = "delete_flour"
         public static let maintainFlourDatabase = "maintain_flour_database"
 
-        // Consolidated Recipes Database & Live Workspace Tools (5)
+        // Consolidated Recipes Database, Baker's Logs & Live Workspace Tools (6)
         public static let listRecipes = "list_recipes"
+        public static let listBakeLogs = "list_bake_logs"
         public static let upsertRecipe = "upsert_recipe"
         public static let deleteRecipe = "delete_recipe"
         public static let workspaceRecipe = "workspace_recipe"
@@ -118,7 +119,7 @@ public enum AgentToolCatalog {
              Name.getFlour, Name.createFlour, Name.updateFlour, Name.duplicateFlour,
              Name.findDuplicateFlours, Name.mergeDuplicateFlours, Name.restoreBuiltInFlours:
             return .flourDB
-        case Name.listRecipes, Name.upsertRecipe, Name.deleteRecipe,
+        case Name.listRecipes, Name.listBakeLogs, Name.upsertRecipe, Name.deleteRecipe,
              Name.getRecipe, Name.createRecipe, Name.updateRecipe, Name.duplicateRecipe:
             return .recipeDB
         case Name.workspaceRecipe, Name.getActiveRecipe, Name.loadRecipeIntoWorkspace,
@@ -174,6 +175,9 @@ public enum AgentToolCatalog {
         case Name.listRecipes:
             if call.arguments["id"]?.trimmedStringValue != nil { return "Reading saved recipe" }
             return "Listing saved recipes"
+        case Name.listBakeLogs:
+            if call.arguments["id"]?.trimmedStringValue != nil { return "Reading bake log details" }
+            return "Listing baker's logs"
         case Name.getRecipe:
             return "Reading saved recipe"
         case Name.upsertRecipe, Name.createRecipe, Name.updateRecipe, Name.duplicateRecipe:
@@ -252,6 +256,7 @@ public enum AgentToolCatalog {
                 listFloursDeclaration(),
                 searchFloursDeclaration(),
                 listRecipesDeclaration(),
+                listBakeLogsDeclaration(),
                 workspaceRecipeDeclaration()
             ]
             if enableMemory {
@@ -329,8 +334,9 @@ public enum AgentToolCatalog {
                 required: ["action"]
             ),
 
-            // 3. Recipes Database & Workspace Tools (5)
+            // 3. Recipes Database, Baker's Logs & Workspace Tools (6)
             listRecipesDeclaration(),
+            listBakeLogsDeclaration(),
             fn(
                 name: Name.upsertRecipe,
                 description: "Create a new saved recipe (omit id), update an existing saved recipe (pass id), or duplicate a saved recipe (pass duplicate_from_id). Resolves flour_blend IDs and validates math.",
@@ -485,6 +491,19 @@ public enum AgentToolCatalog {
                 "names_only": prop("boolean", "True for compact id/name/subtitle rows."),
                 "offset": prop("integer", "Pagination offset (default 0)."),
                 "limit": prop("integer", "Max results (default 50, max 250).")
+            ]
+        )
+    }
+
+    private static func listBakeLogsDeclaration() -> [String: Any] {
+        fn(
+            name: Name.listBakeLogs,
+            description: "List or search recorded Baker's Logs across bakes (filterable by recipe_id or query), or pass `id` to read one bake log's full temperatures, timeline phase actuals, sensory evaluation, and agreed coaching adjustments.",
+            properties: [
+                "id": prop("string", "Exact bake log ID to fetch full details."),
+                "recipe_id": prop("string", "Optional saved recipe ID to filter logs tied to that recipe."),
+                "query": prop("string", "Optional text filter across recipe name, bake title, evaluation, and notes."),
+                "limit": prop("integer", "Max results (default 20, max 100).")
             ]
         )
     }

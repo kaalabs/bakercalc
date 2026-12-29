@@ -12,21 +12,53 @@ private extension Color {
 /// Used both in the AI Check settings sheet and the native macOS Settings window (⌘,).
 struct AISettingsView: View {
     @Bindable var auditViewModel: RecipeAuditViewModel
+    var updateViewModel: AppUpdateViewModel?
     var onDismiss: (() -> Void)?
+
+    @Environment(AppUpdateViewModel.self) private var envUpdateViewModel: AppUpdateViewModel?
+
+    private var resolvedUpdateVM: AppUpdateViewModel? {
+        updateViewModel ?? envUpdateViewModel
+    }
+
+    private var headerIcon: String {
+        switch auditViewModel.activeSettingsSection {
+        case .general: return "sparkles"
+        case .memory: return "brain"
+        case .updates: return "arrow.down.circle.fill"
+        }
+    }
+
+    private var headerTitle: String {
+        switch auditViewModel.activeSettingsSection {
+        case .general: return "Gemini AI Settings"
+        case .memory: return "Agent Persistent Memory"
+        case .updates: return "App Version & Updates"
+        }
+    }
+
+    private var headerSubtitle: String {
+        switch auditViewModel.activeSettingsSection {
+        case .general:
+            return "Uses the Gemini Interactions API (v1) & Decisions API (v1beta)"
+        case .memory:
+            return "Stored locally at ~/Library/Application Support/BakerCalc/agent-memory.json"
+        case .updates:
+            return "Automatic GitHub Releases updates for BakerCalc (\(AppVersion.githubRepo))"
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             // Header
             HStack(spacing: 10) {
-                Image(systemName: auditViewModel.activeSettingsSection == .memory ? "brain" : "sparkles")
+                Image(systemName: headerIcon)
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Color.settingsAmber)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(auditViewModel.activeSettingsSection == .memory ? "Agent Persistent Memory" : "Gemini AI Settings")
+                    Text(headerTitle)
                         .font(.title3.weight(.semibold))
-                    Text(auditViewModel.activeSettingsSection == .memory
-                         ? "Stored locally at ~/Library/Application Support/BakerCalc/agent-memory.json"
-                         : "Uses the Gemini Interactions API (v1) & Decisions API (v1beta)")
+                    Text(headerSubtitle)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -45,7 +77,7 @@ struct AISettingsView: View {
             .padding(.top, 18)
             .padding(.bottom, 12)
 
-            // Section Selector: General vs Persistent Memory
+            // Section Selector: API & Models, Persistent Memory, Updates
             HStack(spacing: 8) {
                 sectionButton(
                     section: .general,
@@ -59,15 +91,37 @@ struct AISettingsView: View {
                     icon: "brain",
                     badge: "\(auditViewModel.activeMemoryCount)"
                 )
+                if let updVM = resolvedUpdateVM {
+                    let updateBadge: String? = updVM.uiState.canTriggerInstall ? "New" : nil
+                    sectionButton(
+                        section: .updates,
+                        title: "Updates",
+                        icon: "arrow.down.circle",
+                        badge: updateBadge
+                    )
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
 
             Divider()
 
-            if auditViewModel.activeSettingsSection == .memory {
+            switch auditViewModel.activeSettingsSection {
+            case .memory:
                 memorySectionBody
-            } else {
+            case .updates:
+                if let updVM = resolvedUpdateVM {
+                    ScrollView {
+                        AppUpdatesSettingsView(updateVM: updVM)
+                            .padding(20)
+                    }
+                } else {
+                    ScrollView {
+                        generalSectionBody
+                            .padding(20)
+                    }
+                }
+            case .general:
                 ScrollView {
                     generalSectionBody
                         .padding(20)
@@ -78,6 +132,7 @@ struct AISettingsView: View {
         .onAppear {
             auditViewModel.refreshAPIKeyStatus()
             auditViewModel.refreshMemories()
+            resolvedUpdateVM?.refreshLastCheckDisplay()
         }
     }
 

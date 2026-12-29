@@ -2940,4 +2940,372 @@ extension GeminiInteractionsClient {
         }
         return sections.joined(separator: "\n\n")
     }
+
+    // MARK: - Workflow 5: Interactive Multimodal AI Bake Coaching
+
+    /// Runs one turn of interactive, multimodal AI Bake Coaching tied to a `BakeLogEntry`:
+    /// - Turn 1 attaches inline base64 loaf/crumb photos (`store: true`) alongside Planned-vs-Actual log deltas
+    ///   and routes to `gemini-4-neon` (or `gemini-4-carbon` for complex multimodal logs, `gemini-helium` in Fast/Free).
+    /// - Subsequent turns chain `previous_interaction_id` with cache-aware model stickiness so photos are never re-uploaded.
+    /// - Post-turn `gemini-decision-2` proposal gate + `gemini-3.5-flash-lite` (`minimal`) pruned JSON schema extracts
+    ///   both actionable `BakerConsultantProposal` diff cards and 2–3 clickable baker `suggestedReplies`.
+    public func sendBakeCoachingTurnWithBestFit(
+        userMessage: String,
+        bakeLogContext: String,
+        liveRecipeContext: String,
+        inputImages: [InteractionInputImage] = [],
+        hasPhotosInSession: Bool? = nil,
+        isComplexFormula: Bool = false,
+        previousInteractionId: String?,
+        workspaceChangedSinceLastTurn: Bool = false,
+        workspaceDiff: String? = nil,
+        stickyModel: GeminiAuditModel? = nil,
+        estimatedHistoryTokens: Int = 0,
+        priorTurns: [BakerChatHistoryTurn] = [],
+        routingMode: AIModelRoutingMode = .bestFit,
+        enableWebGrounding: Bool = false,
+        apiKey: String,
+        onStageUpdate: (@Sendable (String) -> Void)? = nil,
+        onModelSelected: (@Sendable (GeminiAuditModel) -> Void)? = nil,
+        onSearchQueries: (@Sendable ([String]) -> Void)? = nil,
+        onThoughtDelta: (@Sendable (String) -> Void)? = nil,
+        onTextDelta: (@Sendable (String) -> Void)? = nil,
+        onExtractingProposals: (@Sendable () -> Void)? = nil
+    ) async throws -> BakerChatResult {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else {
+            throw GeminiAPIError.missingAPIKey
+        }
+
+        let cleanedPrevId = previousInteractionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasValidPrevId = (cleanedPrevId?.isEmpty == false)
+        let isKickoffTurn = !hasValidPrevId && priorTurns.isEmpty
+        let sessionHasPhotos = hasPhotosInSession ?? !inputImages.isEmpty
+
+        var stages: [WorkflowStageTrace] = []
+        var usageParts: [AuditUsageStats?] = []
+        var followUpComplexity: ChatTurnComplexity = .standard
+        var useWebSearch = false
+
+        // Stage 0: On follow-up turns without sticky photo/history lock, classify turn complexity via Decision 2
+        let hasStickyCacheLock = (stickyModel != nil) && (sessionHasPhotos || estimatedHistoryTokens >= ModelRoutingPlan.implicitCacheStickinessThreshold)
+        if !isKickoffTurn && !hasStickyCacheLock && routingMode.usesDecisionsAPI {
+            if let local = BakerChatPromptBuilder.classifyTurnLocally(userMessage) {
+                followUpComplexity = local.complexity
+                stages.append(WorkflowStageTrace(
+                    stageLabel: "Router",
+                    modelName: "Local",
+                    modelCode: "local",
+                    detail: "simple (0 tok)"
+                ))
+            } else {
+                onStageUpdate?("Routing coaching reply…")
+                let routerInput = """
+                Baker reply: \(userMessage)
+                Bake Log Summary: \(String(bakeLogContext.prefix(800)))
+                """
+                var routerQuestions: [String: GeminiDecisionQuestion] = [
+                    "complexity": .choice(
+                        instructions: "Classify baking-science complexity required for this coaching turn.",
+                        criteria: [
+                            "simple": "Quick clarification, unit conversion, or short acknowledgment.",
+                            "standard": "Normal coaching discussion, trade-off selection, or 1-2 variable recipe/process adjustment.",
+                            "deep_reengineering": "Multi-variable formula redesign, multi-flour rheology overhaul, or complete schedule rewrite."
+                        ]
+                    )
+                ]
+                if enableWebGrounding {
+                    routerQuestions["needs_web_search"] = .noul(
+                        instructions: "Requires external web lookup of a commercial flour/mill/product not detailed in the recipe?",
+                        trueDescription: "Asks about an external commercial flour/mill missing specs.",
+                        falseDescription: "Answerable from baking science and the provided log."
+                    )
+                }
+
+                if let resp = try? await evaluateDecisions(input: routerInput, questions: routerQuestions, apiKey: trimmedKey) {
+                    usageParts.append(resp.usage)
+                    if let ans = resp.choice("complexity"),
+                       let raw = ans.choice,
+                       let parsed = ChatTurnComplexity(rawValue: raw),
+                       ans.confidence >= 0.55 {
+                        followUpComplexity = parsed
+                    }
+                    if enableWebGrounding {
+                        let webProb = resp.noul("needs_web_search")?.noul ?? 0.0
+                        let webConf = resp.noul("needs_web_search")?.confidence ?? 0.0
+                        useWebSearch = webProb >= 0.65 && webConf >= 0.60
+                    }
+                    stages.append(WorkflowStageTrace(
+                        stageLabel: "Router",
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
+                        detail: useWebSearch ? "\(followUpComplexity.rawValue) + web" : followUpComplexity.rawValue,
+                        usage: resp.usage
+                    ))
+                }
+            }
+        }
+
+        let stage1Config = ModelRoutingPlan.bakeCoachingTurn(
+            mode: routingMode,
+            isKickoffTurn: isKickoffTurn,
+            hasPhotos: sessionHasPhotos,
+            isComplexFormula: isComplexFormula,
+            followUpComplexity: followUpComplexity,
+            stickyModel: stickyModel,
+            estimatedHistoryTokens: estimatedHistoryTokens
+        )
+        onModelSelected?(stage1Config.model)
+        if isKickoffTurn {
+            onStageUpdate?(sessionHasPhotos
+                ? "Analyzing bake log & photos with \(stage1Config.model.displayName)…"
+                : "Analyzing bake log with \(stage1Config.model.displayName)…")
+        } else {
+            onStageUpdate?("Coaching with \(stage1Config.model.displayName)…")
+        }
+
+        let systemInstruction = BakeCoachingPromptBuilder.buildCoachingSystemInstruction()
+        let wantThoughts = onThoughtDelta != nil
+        let maxTokens = followUpComplexity == .deepReengineering ? 12_288 : 8_192
+
+        let streamed: StreamAccumulator
+        if hasValidPrevId, let prevId = cleanedPrevId {
+            let turnInput = BakeCoachingPromptBuilder.buildCoachingTurnInput(
+                userMessage: userMessage,
+                bakeLogContext: bakeLogContext,
+                isFirstTurn: false,
+                workspaceChangedSinceLastTurn: workspaceChangedSinceLastTurn,
+                workspaceDiff: workspaceDiff
+            )
+            // Photos are already cached server-side inside `prevId` — send text-only continuation!
+            let statefulBody = Self.makeConsultantChatRequestBody(
+                model: stage1Config.model,
+                previousInteractionId: prevId,
+                systemInstruction: systemInstruction,
+                input: turnInput,
+                images: [],
+                thinkingLevel: stage1Config.thinkingLevel,
+                enableWebGrounding: useWebSearch,
+                includeThinkingSummaries: wantThoughts,
+                maxOutputTokens: maxTokens
+            )
+            do {
+                streamed = try await performStreamingInteraction(
+                    body: statefulBody,
+                    apiKey: trimmedKey,
+                    onSearchQueries: onSearchQueries,
+                    onThoughtDelta: onThoughtDelta,
+                    onFirstTextDelta: nil,
+                    onTextDelta: onTextDelta
+                )
+            } catch let GeminiAPIError.httpError(statusCode: 400, message: message)
+                where Self.isUncontinuableInteractionError(message) {
+                let statelessInput = BakerChatPromptBuilder.buildStatelessFallbackInput(
+                    recipeContext: bakeLogContext,
+                    priorTurns: priorTurns,
+                    question: userMessage
+                )
+                let statelessBody = Self.makeConsultantChatRequestBody(
+                    model: stage1Config.model,
+                    previousInteractionId: nil,
+                    systemInstruction: systemInstruction,
+                    input: statelessInput,
+                    images: inputImages,
+                    thinkingLevel: stage1Config.thinkingLevel,
+                    enableWebGrounding: useWebSearch,
+                    includeThinkingSummaries: wantThoughts,
+                    maxOutputTokens: maxTokens
+                )
+                streamed = try await performStreamingInteraction(
+                    body: statelessBody,
+                    apiKey: trimmedKey,
+                    onSearchQueries: onSearchQueries,
+                    onThoughtDelta: onThoughtDelta,
+                    onFirstTextDelta: nil,
+                    onTextDelta: onTextDelta
+                )
+            }
+        } else {
+            let initialText: String
+            if priorTurns.isEmpty {
+                initialText = BakeCoachingPromptBuilder.buildCoachingTurnInput(
+                    userMessage: userMessage,
+                    bakeLogContext: bakeLogContext,
+                    isFirstTurn: true,
+                    workspaceChangedSinceLastTurn: false
+                )
+            } else {
+                initialText = BakerChatPromptBuilder.buildStatelessFallbackInput(
+                    recipeContext: bakeLogContext,
+                    priorTurns: priorTurns,
+                    question: userMessage
+                )
+            }
+            let body = Self.makeConsultantChatRequestBody(
+                model: stage1Config.model,
+                previousInteractionId: nil,
+                systemInstruction: systemInstruction,
+                input: initialText,
+                images: inputImages,
+                thinkingLevel: stage1Config.thinkingLevel,
+                enableWebGrounding: useWebSearch,
+                includeThinkingSummaries: wantThoughts,
+                maxOutputTokens: maxTokens
+            )
+            streamed = try await performStreamingInteraction(
+                body: body,
+                apiKey: trimmedKey,
+                onSearchQueries: onSearchQueries,
+                onThoughtDelta: onThoughtDelta,
+                onFirstTextDelta: nil,
+                onTextDelta: onTextDelta
+            )
+        }
+
+        usageParts.append(streamed.usage)
+        var stage1Detail = "thinking: \(stage1Config.thinkingLevel)"
+        if !hasValidPrevId && !inputImages.isEmpty {
+            stage1Detail += " · \(inputImages.count) photo\(inputImages.count == 1 ? "" : "s")"
+        }
+        if useWebSearch {
+            stage1Detail += " · web"
+        }
+        stages.append(WorkflowStageTrace(
+            stageLabel: isKickoffTurn ? "Bake Diagnosis" : "Bake Coaching",
+            modelName: stage1Config.model.displayName,
+            modelCode: stage1Config.model.rawValue,
+            detail: stage1Detail,
+            usage: streamed.usage
+        ))
+
+        let rawText = streamed.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawText.isEmpty else {
+            throw GeminiAPIError.emptyResponse
+        }
+
+        let parsedLegacy = BakerChatResponseParser.parseFinalResponse(rawText)
+        let cleanDisplayText = parsedLegacy.displayText.isEmpty ? rawText : parsedLegacy.displayText
+        var finalProposals = parsedLegacy.proposals
+        var finalSuggestedReplies: [String] = []
+
+        // Stage 2a: Decision 2 Proposal Gate -> Stage 2b: Flash-Lite Pruned Schema Extraction (Proposals + Quick Replies)
+        var gateDecision = BakerChatProposalGateDecision(hasConcreteChanges: finalProposals.isEmpty)
+        if finalProposals.isEmpty {
+            if BakerChatPromptBuilder.replyClearlyHasNoRecipeProposal(question: userMessage, reply: cleanDisplayText) {
+                gateDecision = BakerChatProposalGateDecision(
+                    hasConcreteChanges: false,
+                    changesFormula: false,
+                    changesMetadata: false,
+                    changesProcess: false
+                )
+            } else if routingMode.usesDecisionsAPI {
+                let gateInput = """
+                Baker: \(userMessage)
+                Coach Reply: \(cleanDisplayText)
+                """
+                let gateQuestions: [String: GeminiDecisionQuestion] = [
+                    "has_concrete_changes": .noul(
+                        instructions: "Does the coach's reply recommend concrete actionable edits to formula numbers, metadata, or baking steps?",
+                        trueDescription: "Gives specific adjustments applicable to the formula or Baker's Notes.",
+                        falseDescription: "Asks diagnostic questions only or confirms no changes needed yet."
+                    ),
+                    "changes_formula": .noul(
+                        instructions: "Recommends changing numeric percentages, weights, yeast type, or loaf count?"
+                    ),
+                    "changes_metadata": .noul(
+                        instructions: "Recommends changing water temp, flour blend, levain state, vessel, baking setup, or schedule?"
+                    ),
+                    "changes_process": .noul(
+                        instructions: "Recommends modifying, replacing, or adding baking process steps or Baker's Notes?"
+                    )
+                ]
+
+                if let gateResp = try? await evaluateDecisions(input: gateInput, questions: gateQuestions, apiKey: trimmedKey) {
+                    usageParts.append(gateResp.usage)
+                    let pChanges = gateResp.noul("has_concrete_changes")?.noul ?? 0.5
+                    let hasChanges = pChanges >= 0.50
+                    gateDecision = BakerChatProposalGateDecision(
+                        hasConcreteChanges: hasChanges,
+                        changesFormula: (gateResp.noul("changes_formula")?.noul ?? 0.5) >= 0.45,
+                        changesMetadata: (gateResp.noul("changes_metadata")?.noul ?? 0.5) >= 0.45,
+                        changesProcess: (gateResp.noul("changes_process")?.noul ?? 0.5) >= 0.45,
+                        probability: pChanges
+                    )
+                    stages.append(WorkflowStageTrace(
+                        stageLabel: "Proposal Gate",
+                        modelName: "Gemini Decision 2",
+                        modelCode: GeminiSpecializedModel.decision2,
+                        detail: hasChanges ? "changes detected" : "dialogue only",
+                        usage: gateResp.usage
+                    ))
+                }
+            }
+        }
+
+        if gateDecision.hasConcreteChanges {
+            onExtractingProposals?()
+        }
+        let extractConfig = ModelRoutingPlan.consultantChatProposalExtraction(mode: routingMode)
+        let extractPrompt = BakeCoachingPromptBuilder.buildCoachingExtractionPrompt(
+            liveRecipeContext: liveRecipeContext.isEmpty ? bakeLogContext : liveRecipeContext,
+            bakerMessage: userMessage,
+            coachReply: cleanDisplayText,
+            scopeHints: gateDecision
+        )
+        let coachingSchema = BakerConsultantProposal.prunedCoachingEnvelopeJsonSchema(
+            includeProposals: gateDecision.hasConcreteChanges && finalProposals.isEmpty,
+            includeFormula: gateDecision.changesFormula,
+            includeMetadata: gateDecision.changesMetadata,
+            includeProcess: gateDecision.changesProcess
+        )
+        let extractBody = Self.makeProposalExtractionRequestBody(
+            modelCode: extractConfig.modelCode,
+            thinkingLevel: extractConfig.thinkingLevel,
+            systemInstruction: BakeCoachingPromptBuilder.coachingExtractionSystemInstruction,
+            userPrompt: extractPrompt,
+            schema: coachingSchema,
+            maxOutputTokens: gateDecision.hasConcreteChanges ? 4_096 : 512
+        )
+
+        if let extractedStream = try? await performStreamingInteraction(
+            body: extractBody,
+            apiKey: trimmedKey,
+            onThoughtDelta: nil,
+            onFirstTextDelta: nil,
+            onTextDelta: nil
+        ) {
+            usageParts.append(extractedStream.usage)
+            let cleanedJSON = Self.cleanJSONOutput(extractedStream.text)
+            let extracted = BakerChatResponseParser.decodeCoachingExtraction(from: cleanedJSON)
+            if finalProposals.isEmpty {
+                finalProposals = extracted.proposals
+            }
+            finalSuggestedReplies = extracted.suggestedReplies
+            stages.append(WorkflowStageTrace(
+                stageLabel: "Coaching Cards",
+                modelName: extractConfig.displayName,
+                modelCode: extractConfig.modelCode,
+                detail: "\(finalProposals.count) tweak\(finalProposals.count == 1 ? "" : "s") · \(finalSuggestedReplies.count) repl\(finalSuggestedReplies.count == 1 ? "y" : "ies")",
+                usage: extractedStream.usage
+            ))
+        }
+
+        let thoughtText = streamed.thoughtSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedId = streamed.interactionId.isEmpty ? (cleanedPrevId ?? "") : streamed.interactionId
+
+        return BakerChatResult(
+            interactionId: resolvedId,
+            status: streamed.status,
+            rawText: rawText,
+            displayText: cleanDisplayText,
+            proposals: finalProposals,
+            suggestedReplies: finalSuggestedReplies,
+            thoughtSummary: thoughtText.isEmpty ? nil : thoughtText,
+            usage: AuditUsageStats.combining(usageParts),
+            modelUsed: stage1Config.model,
+            modelTrace: WorkflowModelTrace(stages: stages),
+            searchQueries: streamed.searchQueries,
+            citations: streamed.citations
+        )
+    }
 }

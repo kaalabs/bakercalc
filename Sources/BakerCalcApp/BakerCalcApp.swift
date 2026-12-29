@@ -34,6 +34,10 @@ struct BakerCalcApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     private let viewModel = RecipeViewModel()
     private let auditViewModel = RecipeAuditViewModel()
+    private let bakeLogViewModel = BakeLogViewModel()
+    private let updateViewModel = AppUpdateViewModel(
+        startBackgroundLoop: !CommandLine.arguments.contains("--render-sample-pdf")
+    )
 
     init() {
         // Optional headless smoke-test mode for verifying PDF print rendering:
@@ -112,13 +116,23 @@ struct BakerCalcApp: App {
             ContentView(
                 viewModel: viewModel,
                 auditViewModel: auditViewModel,
+                bakeLogViewModel: bakeLogViewModel,
+                updateViewModel: updateViewModel,
                 onPrint: { RecipePrinter.printRecipe(viewModel: viewModel) },
                 onExportPDF: { RecipePrinter.exportPDF(viewModel: viewModel) }
             )
+            .environment(updateViewModel)
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 1440, height: 820)
         .commands {
+            AppUpdateCommands(
+                updateViewModel: updateViewModel,
+                onOpenUpdateSettings: {
+                    auditViewModel.activeSettingsSection = .updates
+                    auditViewModel.isSettingsSheetPresented = true
+                }
+            )
             CommandGroup(replacing: .newItem) {
                 Button("Clear Formula") {
                     viewModel.clearAll()
@@ -171,6 +185,11 @@ struct BakerCalcApp: App {
                     auditViewModel.openInspector(tab: .chat)
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
+
+                Button("Show AI Bake Coach") {
+                    auditViewModel.openInspector(tab: .coach)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
 
                 Button("New Baker Chat") {
                     auditViewModel.openInspector(tab: .chat)
@@ -261,10 +280,46 @@ struct BakerCalcApp: App {
                 }
                 .disabled(viewModel.bakingContext.flourBlend.isEmpty)
             }
+
+            CommandMenu("Baker's Log") {
+                Button("Open Baker's Log…") {
+                    bakeLogViewModel.openBrowser(forRecipeID: viewModel.activeRecipeID)
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+
+                Button("Log New Bake for Current Recipe…") {
+                    bakeLogViewModel.startNewLogFromWorkspace(recipeVM: viewModel)
+                }
+                .keyboardShortcut("l", modifiers: [.command, .option])
+
+                Divider()
+
+                Button("Coach Latest Bake with AI") {
+                    if let activeID = viewModel.activeRecipeID,
+                       let latest = bakeLogViewModel.latestLog(forRecipeID: activeID) {
+                        auditViewModel.startOrResumeBakeCoaching(
+                            for: latest,
+                            recipeVM: viewModel,
+                            bakeLogVM: bakeLogViewModel
+                        )
+                    } else if let anyLatest = bakeLogViewModel.logs.first {
+                        auditViewModel.startOrResumeBakeCoaching(
+                            for: anyLatest,
+                            recipeVM: viewModel,
+                            bakeLogVM: bakeLogViewModel
+                        )
+                    } else {
+                        auditViewModel.openInspector(tab: .coach)
+                    }
+                }
+                .keyboardShortcut("l", modifiers: [.command, .control])
+                .disabled(bakeLogViewModel.logs.isEmpty)
+            }
         }
 
         Settings {
-            AISettingsView(auditViewModel: auditViewModel)
+            AISettingsView(auditViewModel: auditViewModel, updateViewModel: updateViewModel)
+                .environment(updateViewModel)
         }
     }
 
@@ -298,6 +353,42 @@ struct BakerCalcApp: App {
                 input: RecipeInput(inputBasis: .totalFormula, flourGrams: 1000, waterPercent: 72, yeastPercent: 0.2, yeastType: .instantDry, levainPercent: 20, levainHydration: 100, saltPercent: 2.0),
                 loafCount: 2
             )
+        }
+    }
+}
+
+private struct AppUpdateCommands: Commands {
+    @Bindable var updateViewModel: AppUpdateViewModel
+    let onOpenUpdateSettings: () -> Void
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button(updateViewModel.uiState.menuItemTitle) {
+                updateViewModel.triggerMenuAction()
+            }
+            .disabled(isBusyInstalling)
+
+            if updateViewModel.uiState.canTriggerInstall {
+                Button(updateViewModel.targetStatus.canSelfUpdate ? "Install Update and Relaunch" : "Download Update…") {
+                    updateViewModel.startInstall()
+                }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+            }
+
+            Button("Software Update Settings…") {
+                onOpenUpdateSettings()
+            }
+
+            Divider()
+        }
+    }
+
+    private var isBusyInstalling: Bool {
+        switch updateViewModel.uiState {
+        case .preparing, .installing:
+            return true
+        default:
+            return false
         }
     }
 }

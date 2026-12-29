@@ -3,16 +3,84 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="BakerCalc"
-APP_VERSION="0.7.0"
-APP_BUILD="1"
 BUILD_DIR="$ROOT_DIR/build"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-echo "1/4 Building release binary..."
+bump_mode="none"
+explicit_version=""
+create_dmg=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --bump)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --bump requires an argument (build|patch|minor|major)." >&2
+        exit 1
+      fi
+      bump_mode="$2"
+      shift 2
+      ;;
+    --version)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --version requires an argument (X.Y[.Z][-pre])." >&2
+        exit 1
+      fi
+      bump_mode="set"
+      explicit_version="$2"
+      shift 2
+      ;;
+    --no-bump)
+      bump_mode="none"
+      shift
+      ;;
+    --dmg)
+      create_dmg=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: scripts/build_app.sh [options]
+
+Options:
+  --bump <build|patch|minor|major>  Bump AppVersion.swift before building
+  --version <X.Y[.Z][-pre]>         Set explicit marketing version and increment build
+  --no-bump                         Build without changing version (default)
+  --dmg                             Also package build/BakerCalc-v<version>-macOS-<arch>.dmg
+EOF
+      exit 0
+      ;;
+    *)
+      echo "Error: unknown option '$1'." >&2
+      exit 1
+      ;;
+  esac
+done
+
 cd "$ROOT_DIR"
+
+case "$bump_mode" in
+  none)
+    ;;
+  set)
+    "$ROOT_DIR/scripts/bump-version.sh" set "$explicit_version"
+    ;;
+  build|patch|minor|major)
+    "$ROOT_DIR/scripts/bump-version.sh" "$bump_mode"
+    ;;
+  *)
+    echo "Error: invalid --bump mode '$bump_mode' (expected build|patch|minor|major)." >&2
+    exit 1
+    ;;
+esac
+
+APP_VERSION="$("$ROOT_DIR/scripts/bump-version.sh" version)"
+APP_BUILD="$("$ROOT_DIR/scripts/bump-version.sh" build-number)"
+ARCH="$(uname -m)"
+
+echo "1/4 Building release binary (BakerCalc ${APP_VERSION} build ${APP_BUILD}, ${ARCH})..."
 CLANG_MODULE_CACHE_PATH=/tmp/bakercalc-clang-cache \
 swift build -c release \
   --disable-sandbox \
@@ -76,7 +144,32 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 </plist>
 EOF
 
-echo "4/4 Ad-hoc signing app bundle..."
-codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+echo "4/4 Signing app bundle..."
+# Set CODESIGN_IDENTITY (e.g. "Apple Development: ..." or "Developer ID Application: ...")
+# to keep a stable Keychain ACL and enforce signing team continuity during self-updates.
+codesign --force --deep --sign "${CODESIGN_IDENTITY:--}" "$APP_BUNDLE"
 
-echo "Done! Built: $APP_BUNDLE"
+echo "Done! Built: $APP_BUNDLE (${APP_VERSION} build ${APP_BUILD})"
+
+if [[ "$create_dmg" -eq 1 ]]; then
+  dmg_path="$BUILD_DIR/${APP_NAME}-v${APP_VERSION}-macOS-${ARCH}.dmg"
+  tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "$tmp_dir"' EXIT
+  dmg_staging="$tmp_dir/dmg-root"
+  mkdir -p "$dmg_staging"
+  cp -R "$APP_BUNDLE" "$dmg_staging/${APP_NAME}.app"
+  ln -s /Applications "$dmg_staging/Applications"
+  rm -f "$dmg_path"
+  hdiutil create \
+    -volname "${APP_NAME} ${APP_VERSION}" \
+    -srcfolder "$dmg_staging" \
+    -ov \
+    -format UDZO \
+    -imagekey zlib-level=9 \
+    "$dmg_path" >/dev/null
+  if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --sign "$CODESIGN_IDENTITY" "$dmg_path"
+  fi
+  echo "Packaged DMG: $dmg_path"
+  shasum -a 256 "$dmg_path"
+fi

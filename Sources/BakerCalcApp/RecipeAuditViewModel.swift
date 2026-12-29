@@ -5,6 +5,7 @@ import BakerCalcCore
 
 public enum AIInspectorTab: String, CaseIterable, Identifiable, Sendable {
     case chat = "Baker Chat"
+    case coach = "Bake Coach"
     case audit = "Recipe Check"
 
     public var id: String { rawValue }
@@ -13,6 +14,7 @@ public enum AIInspectorTab: String, CaseIterable, Identifiable, Sendable {
 public enum AISettingsSection: String, CaseIterable, Identifiable, Sendable {
     case general = "General"
     case memory = "Persistent Memory"
+    case updates = "Updates"
 
     public var id: String { rawValue }
 }
@@ -275,6 +277,31 @@ public final class RecipeAuditViewModel {
     public var selectedMemoryIDForSheet: String? = nil
     public private(set) var memories: [AgentMemoryItem] = []
     public var activeMemoryCount: Int { memories.filter { !$0.isSuperseded }.count }
+
+    // MARK: - Interactive AI Bake Coaching Session State
+
+    public var activeCoachingLogID: String?
+    public var coachingMessages: [BakerChatMessage] = []
+    public var coachingQuickReplies: [String] = []
+    public var coachingInput: String = ""
+    public var coachingKickoffFocusDraft: String = ""
+    public var isCoachingLogDetailsExpanded: Bool = false
+    public var expandedCoachingThoughtMessageIDs: Set<UUID> = []
+    public private(set) var isSendingCoaching: Bool = false
+    public private(set) var coachingError: String?
+    public private(set) var coachingBaselineSnapshot: RecipeViewModel.FormulaSnapshot?
+    public private(set) var coachingBaselineRecipeName: String = ""
+    public private(set) var coachingBaselineRecipeID: String?
+    public private(set) var coachingLastStepUndoSnapshot: RecipeViewModel.FormulaSnapshot?
+    public private(set) var coachingLastAppliedDescription: String?
+    public private(set) var coachingCommitConfirmation: String?
+    public private(set) var isPendingCoachingIterationSave: Bool = false
+    private var coachingInteractionId: String?
+    private var lastCoachingModel: GeminiAuditModel?
+    private var estimatedCoachingHistoryTokens: Int = 0
+    private var lastCoachingWorkspaceDiffSnapshot: BakerChatPromptBuilder.RecipeStateDiffSnapshot?
+    private var activeCoachingTask: Task<Void, Never>?
+    private var lastAppliedCoachingAction: (messageId: UUID, proposalId: String, scope: ProposalApplyScope)?
 
     public let memoryStore: AgentMemoryStore
     public let undoJournal = AgentActionUndoJournal()
@@ -1359,5 +1386,700 @@ public final class RecipeAuditViewModel {
 
         lastAppliedChatAction = (messageId: messageId, proposalId: proposal.id, scope: scope)
         lastAppliedDescription = "Incorporated \"\(proposal.title)\" (\(scopeNote))"
+    }
+
+    // MARK: - Interactive AI Bake Coaching Lifecycle
+
+    /// Selects a `BakeLogEntry` for interactive coaching, synchronizes the calculator workspace to its tied recipe,
+    /// restores any existing coaching transcript, or kicks off Turn 1 diagnosis automatically when observations exist.
+    public func startOrResumeBakeCoaching(
+        for log: BakeLogEntry,
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel,
+        autoKickoff: Bool = true
+    ) {
+        let isSwitchingLog = (activeCoachingLogID != log.id)
+        if isSwitchingLog {
+            cancelCoachingTurn()
+        }
+
+        // Sync calculator workspace to the recipe tied to this bake log if another recipe is currently loaded
+        if recipeVM.activeRecipeID != log.recipeID,
+           let savedRecipe = recipeVM.savedRecipes.first(where: { $0.id == log.recipeID }) {
+            recipeVM.applyPreset(savedRecipe)
+        }
+
+        if isSwitchingLog || coachingBaselineSnapshot == nil {
+            captureCoachingBaseline(from: recipeVM)
+            coachingLastStepUndoSnapshot = nil
+            coachingLastAppliedDescription = nil
+            coachingCommitConfirmation = nil
+            lastAppliedCoachingAction = nil
+            coachingError = nil
+        }
+
+        activeCoachingLogID = log.id
+        activeTab = .coach
+
+        let freshLog = bakeLogVM.logs.first(where: { $0.id == log.id }) ?? log
+        if isSwitchingLog || coachingMessages.isEmpty {
+            if let record = freshLog.coaching, record.hasConversation {
+                hydrateCoachingState(from: record)
+                lastCoachingWorkspaceDiffSnapshot = makeDiffSnapshot(from: recipeVM)
+            } else {
+                coachingMessages = []
+                coachingQuickReplies = []
+                coachingInteractionId = nil
+                lastCoachingModel = nil
+                estimatedCoachingHistoryTokens = 0
+                lastCoachingWorkspaceDiffSnapshot = nil
+
+                if autoKickoff && hasAPIKey && freshLog.hasObservationsForCoaching {
+                    sendCoachingTurn(
+                        customText: nil,
+                        isKickoff: true,
+                        recipeVM: recipeVM,
+                        bakeLogVM: bakeLogVM
+                    )
+                }
+            }
+        }
+    }
+
+    /// Clears the coaching conversation for the active bake log and starts a fresh Turn 1 diagnosis
+    /// (helpful after adding new photos or updating evaluation/phase observations).
+    public func restartActiveCoaching(
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        guard let logID = activeCoachingLogID,
+              let log = bakeLogVM.logs.first(where: { $0.id == logID }) else {
+            return
+        }
+        cancelCoachingTurn()
+        coachingMessages = []
+        coachingQuickReplies = []
+        coachingError = nil
+        coachingInteractionId = nil
+        lastCoachingModel = nil
+        estimatedCoachingHistoryTokens = 0
+        lastCoachingWorkspaceDiffSnapshot = nil
+        coachingCommitConfirmation = nil
+
+        var clearedRecord = BakeCoachingRecord(
+            lastInteractionId: nil,
+            lastModelUsed: nil,
+            turns: [],
+            agreedProposals: [],
+            commitOutcome: log.coaching?.commitOutcome
+        )
+        clearedRecord.updatedAt = Date()
+        bakeLogVM.saveCoachingRecord(clearedRecord, forLogID: logID)
+
+        let focus = coachingKickoffFocusDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        coachingKickoffFocusDraft = ""
+        sendCoachingTurn(
+            customText: focus.isEmpty ? nil : focus,
+            isKickoff: true,
+            recipeVM: recipeVM,
+            bakeLogVM: bakeLogVM
+        )
+    }
+
+    public func cancelCoachingTurn() {
+        activeCoachingTask?.cancel()
+        activeCoachingTask = nil
+        isSendingCoaching = false
+    }
+
+    /// Sends either Turn 1 kickoff diagnosis or an interactive follow-up message/quick-reply to the AI Bake Coach.
+    public func sendCoachingTurn(
+        customText: String? = nil,
+        isKickoff: Bool = false,
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        guard !isSendingCoaching else { return }
+        guard let logID = activeCoachingLogID,
+              let log = bakeLogVM.logs.first(where: { $0.id == logID }) else {
+            return
+        }
+
+        let (apiKey, source) = APIKeyStore.loadKey()
+        apiKeySource = source
+        guard let apiKey, !apiKey.isEmpty else {
+            isSettingsSheetPresented = true
+            return
+        }
+
+        let userPrompt: String
+        if isKickoff {
+            let focus = (customText ?? coachingKickoffFocusDraft).trimmingCharacters(in: .whitespacesAndNewlines)
+            coachingKickoffFocusDraft = ""
+            userPrompt = BakeCoachingPromptBuilder.buildKickoffUserPrompt(
+                log: log,
+                customFocus: focus.isEmpty ? nil : focus
+            )
+        } else {
+            let typed = (customText ?? coachingInput).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !typed.isEmpty else { return }
+            if customText == nil {
+                coachingInput = ""
+            }
+            userPrompt = typed
+        }
+
+        if coachingBaselineSnapshot == nil {
+            captureCoachingBaseline(from: recipeVM)
+        }
+
+        coachingError = nil
+        coachingQuickReplies = []
+        isSendingCoaching = true
+
+        let currentLiveDiffSnap = makeDiffSnapshot(from: recipeVM)
+        let workspaceChanged = (lastCoachingWorkspaceDiffSnapshot != nil && lastCoachingWorkspaceDiffSnapshot != currentLiveDiffSnap)
+        let workspaceDiff: String? = {
+            guard workspaceChanged, let prev = lastCoachingWorkspaceDiffSnapshot else { return nil }
+            return BakerChatPromptBuilder.buildRecipeDiff(from: prev, to: currentLiveDiffSnap)
+        }()
+
+        let memoryBrief: String? = isMemoryEnabled
+            ? memoryStore.buildPromptMemoryBrief(
+                activeRecipeID: log.recipeID,
+                activeFlourIDs: recipeVM.bakingContext.flourBlend.map(\.flourID),
+                in: memories
+            )
+            : nil
+
+        let previousLog = bakeLogVM.previousLog(for: log)
+        let bakeLogContext = BakeCoachingPromptBuilder.buildBakeLogContext(
+            log: log,
+            previousLog: previousLog,
+            liveWorkspaceSnapshot: currentLiveDiffSnap,
+            memoryBrief: memoryBrief
+        )
+        let liveRecipeContext = BakerChatPromptBuilder.buildRecipeStateContext(
+            recipeName: recipeVM.recipeName,
+            bakerNotes: recipeVM.bakerNotes,
+            loafCount: recipeVM.loafCount,
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            context: recipeVM.bakingContext
+        )
+
+        let inputImages = bakeLogVM.store.loadInputImages(for: log)
+        let hasPhotos = !inputImages.isEmpty
+        let isComplex = ModelRoutingPlan.isComplexRecipe(
+            input: log.recipeSnapshot.input,
+            solved: log.recipeSnapshot.solved,
+            context: log.recipeSnapshot.bakingContext
+        )
+
+        let priorTurns: [BakerChatHistoryTurn] = coachingMessages.compactMap { msg in
+            let text = msg.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return BakerChatHistoryTurn(isUser: msg.role == .user, text: text)
+        }
+
+        let prevId = coachingInteractionId
+        let stickyModel = lastCoachingModel
+        let historyTokens = estimatedCoachingHistoryTokens
+        let mode = routingMode
+        let webEnabled = isWebAccessEnabled
+
+        let predictedModel = ModelRoutingPlan.bakeCoachingTurn(
+            mode: mode,
+            isKickoffTurn: prevId == nil && priorTurns.isEmpty,
+            hasPhotos: hasPhotos,
+            isComplexFormula: isComplex,
+            stickyModel: stickyModel,
+            estimatedHistoryTokens: historyTokens
+        ).model
+
+        coachingMessages.append(BakerChatMessage(
+            role: .user,
+            rawText: userPrompt,
+            displayText: userPrompt
+        ))
+
+        let assistantID = UUID()
+        coachingMessages.append(BakerChatMessage(
+            id: assistantID,
+            role: .assistant,
+            model: predictedModel,
+            liveStatusText: (prevId == nil && priorTurns.isEmpty)
+                ? (hasPhotos
+                    ? "Analyzing bake log & loaf photos with \(predictedModel.displayName)…"
+                    : "Analyzing bake log with \(predictedModel.displayName)…")
+                : "Coaching with \(predictedModel.displayName)…",
+            isStreaming: true
+        ))
+
+        activeCoachingTask = Task { [weak self, client] in
+            do {
+                let result = try await client.sendBakeCoachingTurnWithBestFit(
+                    userMessage: userPrompt,
+                    bakeLogContext: bakeLogContext,
+                    liveRecipeContext: liveRecipeContext,
+                    inputImages: inputImages,
+                    hasPhotosInSession: hasPhotos,
+                    isComplexFormula: isComplex,
+                    previousInteractionId: prevId,
+                    workspaceChangedSinceLastTurn: workspaceChanged,
+                    workspaceDiff: workspaceDiff,
+                    stickyModel: stickyModel,
+                    estimatedHistoryTokens: historyTokens,
+                    priorTurns: priorTurns,
+                    routingMode: mode,
+                    enableWebGrounding: webEnabled,
+                    apiKey: apiKey,
+                    onStageUpdate: { [weak self] status in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) else { return }
+                            self.coachingMessages[idx].liveStatusText = status
+                        }
+                    },
+                    onModelSelected: { [weak self] chosen in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) else { return }
+                            self.coachingMessages[idx].model = chosen
+                        }
+                    },
+                    onSearchQueries: { [weak self] queries in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }),
+                                  let first = queries.first else { return }
+                            self.coachingMessages[idx].liveStatusText = "Searching web: \"\(first)\""
+                        }
+                    },
+                    onThoughtDelta: { [weak self] chunk in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) else { return }
+                            self.coachingMessages[idx].thoughtSummary.append(chunk)
+                        }
+                    },
+                    onTextDelta: { [weak self] chunk in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) else { return }
+                            self.coachingMessages[idx].rawText.append(chunk)
+                            let state = BakerChatResponseParser.streamingDisplayState(for: self.coachingMessages[idx].rawText)
+                            self.coachingMessages[idx].displayText = state.visibleText
+                            self.coachingMessages[idx].isReceivingProposals = state.isReceivingProposals
+                        }
+                    },
+                    onExtractingProposals: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            guard let self,
+                                  let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) else { return }
+                            self.coachingMessages[idx].isReceivingProposals = true
+                        }
+                    }
+                )
+
+                guard let self, !Task.isCancelled else { return }
+                if let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) {
+                    self.coachingMessages[idx].model = result.modelUsed ?? self.coachingMessages[idx].model
+                    self.coachingMessages[idx].modelTrace = result.modelTrace
+                    self.coachingMessages[idx].liveStatusText = ""
+                    self.coachingMessages[idx].rawText = result.rawText
+                    self.coachingMessages[idx].displayText = result.displayText
+                    self.coachingMessages[idx].proposals = result.proposals
+                    self.coachingMessages[idx].citations = result.citations
+                    self.coachingMessages[idx].usage = result.usage
+                    self.coachingMessages[idx].isStreaming = false
+                    self.coachingMessages[idx].isReceivingProposals = false
+                }
+                self.coachingQuickReplies = result.suggestedReplies
+                self.coachingInteractionId = result.isCompleted ? result.interactionId : nil
+                if let used = result.modelUsed {
+                    self.lastCoachingModel = used
+                }
+                if let usage = result.usage {
+                    self.estimatedCoachingHistoryTokens = max(
+                        self.estimatedCoachingHistoryTokens + usage.outputTokens + 200,
+                        usage.inputTokens + usage.outputTokens
+                    )
+                } else {
+                    self.estimatedCoachingHistoryTokens += (userPrompt.count + result.displayText.count) / 4
+                }
+                self.lastCoachingWorkspaceDiffSnapshot = self.makeDiffSnapshot(from: recipeVM)
+                self.isSendingCoaching = false
+                self.persistActiveCoachingRecord(to: bakeLogVM)
+            } catch is CancellationError {
+                guard let self else { return }
+                self.isSendingCoaching = false
+                if let idx = self.coachingMessages.firstIndex(where: { $0.id == assistantID }) {
+                    self.coachingMessages[idx].isStreaming = false
+                    self.coachingMessages[idx].isReceivingProposals = false
+                    if self.coachingMessages[idx].displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.coachingMessages.remove(at: idx)
+                    }
+                }
+            } catch {
+                guard let self else { return }
+                self.isSendingCoaching = false
+                self.coachingError = error.localizedDescription
+                self.coachingMessages.removeAll {
+                    $0.id == assistantID && $0.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+            }
+        }
+    }
+
+    // MARK: - Coaching Workspace Preview, Undo & Finalize Next-Bake Plan
+
+    public func applyCoachingProposal(
+        _ proposal: BakerConsultantProposal,
+        scope: ProposalApplyScope = .all,
+        in messageId: UUID,
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        guard proposal.hasAnyChanges else { return }
+        if coachingBaselineSnapshot == nil {
+            captureCoachingBaseline(from: recipeVM)
+        }
+        coachingLastStepUndoSnapshot = recipeVM.takeSnapshot()
+        recipeVM.applyConsultantProposal(proposal, scope: scope)
+
+        if let idx = coachingMessages.firstIndex(where: { $0.id == messageId }) {
+            switch scope {
+            case .all:
+                if proposal.hasRecipeChanges { coachingMessages[idx].appliedRecipeProposalIDs.insert(proposal.id) }
+                if proposal.hasProcessChanges { coachingMessages[idx].appliedProcessProposalIDs.insert(proposal.id) }
+            case .recipeOnly:
+                coachingMessages[idx].appliedRecipeProposalIDs.insert(proposal.id)
+            case .processOnly:
+                coachingMessages[idx].appliedProcessProposalIDs.insert(proposal.id)
+            }
+        }
+
+        let scopeNote: String = {
+            switch scope {
+            case .all: return proposal.kindLabel
+            case .recipeOnly: return "Recipe"
+            case .processOnly: return "Process"
+            }
+        }()
+        lastAppliedCoachingAction = (messageId: messageId, proposalId: proposal.id, scope: scope)
+        coachingLastAppliedDescription = "Previewing \"\(proposal.title)\" (\(scopeNote)) in calculator"
+        coachingCommitConfirmation = nil
+        persistActiveCoachingRecord(to: bakeLogVM)
+    }
+
+    public func undoLastCoachingProposal(recipeVM: RecipeViewModel, bakeLogVM: BakeLogViewModel) {
+        guard let snap = coachingLastStepUndoSnapshot else { return }
+        recipeVM.restore(from: snap)
+        if let action = lastAppliedCoachingAction,
+           let idx = coachingMessages.firstIndex(where: { $0.id == action.messageId }) {
+            switch action.scope {
+            case .all:
+                coachingMessages[idx].appliedRecipeProposalIDs.remove(action.proposalId)
+                coachingMessages[idx].appliedProcessProposalIDs.remove(action.proposalId)
+            case .recipeOnly:
+                coachingMessages[idx].appliedRecipeProposalIDs.remove(action.proposalId)
+            case .processOnly:
+                coachingMessages[idx].appliedProcessProposalIDs.remove(action.proposalId)
+            }
+        }
+        coachingLastStepUndoSnapshot = nil
+        coachingLastAppliedDescription = nil
+        lastAppliedCoachingAction = nil
+        persistActiveCoachingRecord(to: bakeLogVM)
+    }
+
+    /// Reverts all staged workspace adjustments back to the pre-coaching recipe snapshot.
+    public func resetStagedCoachingChanges(recipeVM: RecipeViewModel, bakeLogVM: BakeLogViewModel) {
+        guard let baseline = coachingBaselineSnapshot else { return }
+        recipeVM.restoreActiveRecipeIdentity(
+            name: coachingBaselineRecipeName,
+            activeID: coachingBaselineRecipeID,
+            snapshot: baseline
+        )
+        for idx in coachingMessages.indices {
+            coachingMessages[idx].appliedRecipeProposalIDs.removeAll()
+            coachingMessages[idx].appliedProcessProposalIDs.removeAll()
+        }
+        coachingLastStepUndoSnapshot = nil
+        coachingLastAppliedDescription = nil
+        lastAppliedCoachingAction = nil
+        persistActiveCoachingRecord(to: bakeLogVM)
+    }
+
+    /// Computes crisp, human-readable summary lines describing all staged recipe & process adjustments
+    /// relative to the pre-coaching baseline.
+    public func stagedCoachingSummaryLines(recipeVM: RecipeViewModel) -> [String] {
+        guard let baseSnap = coachingBaselineSnapshot else { return [] }
+        let baseInput = Self.makeInput(from: baseSnap)
+        let baseSolved = BakerMathSolver.solve(baseInput)
+        let baseLoaves: Int? = {
+            let t = baseSnap.loafCountText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let n = Int(t), n > 0 else { return nil }
+            return n
+        }()
+
+        let oldDiff = BakerChatPromptBuilder.RecipeStateDiffSnapshot(
+            recipeName: coachingBaselineRecipeName,
+            bakerNotes: baseSnap.bakerNotes,
+            loafCount: baseLoaves,
+            input: baseInput,
+            solved: baseSolved,
+            context: baseSnap.bakingContext
+        )
+        let newDiff = makeDiffSnapshot(from: recipeVM)
+        guard let rawDiff = BakerChatPromptBuilder.buildRecipeDiff(from: oldDiff, to: newDiff) else {
+            return []
+        }
+
+        var lines: [String] = []
+        let rawLines = rawDiff.components(separatedBy: .newlines)
+        var skipNotesBody = false
+        for line in rawLines {
+            if line.hasPrefix("- Baker's Notes updated:") {
+                lines.append("Updated Baker's Process / Notes")
+                skipNotesBody = true
+                continue
+            }
+            if skipNotesBody {
+                if line.hasPrefix("- ") {
+                    skipNotesBody = false
+                } else {
+                    continue
+                }
+            }
+            if line.hasPrefix("- ") {
+                lines.append(String(line.dropFirst(2)))
+            }
+        }
+        return lines
+    }
+
+    public func hasStagedCoachingChanges(recipeVM: RecipeViewModel) -> Bool {
+        !stagedCoachingSummaryLines(recipeVM: recipeVM).isEmpty
+    }
+
+    /// Commits staged coaching adjustments directly into the tied saved recipe in-place and records the
+    /// agreed Next-Bake Action Plan on the `BakeLogEntry` (plus persistent AI memory when enabled).
+    public func commitCoachingToExistingRecipe(
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        let summaryLines = stagedCoachingSummaryLines(recipeVM: recipeVM)
+        guard !summaryLines.isEmpty else { return }
+
+        let savedOk: Bool
+        if recipeVM.activeSavedRecipe != nil {
+            savedOk = recipeVM.updateActiveSavedRecipe()
+        } else {
+            let fallbackName = recipeVM.recipeName.trimmingCharacters(in: .whitespacesAndNewlines)
+            savedOk = recipeVM.saveCurrentRecipe(name: fallbackName.isEmpty ? "Coached Bread Formula" : fallbackName)
+        }
+        guard savedOk, let saved = recipeVM.activeSavedRecipe else { return }
+
+        let outcome = CoachingCommitOutcome(
+            kind: .updatedRecipeInPlace,
+            targetRecipeID: saved.id,
+            targetRecipeName: saved.name,
+            summaryLines: summaryLines
+        )
+        finalizeCoachingCommit(
+            outcome: outcome,
+            recipeVM: recipeVM,
+            bakeLogVM: bakeLogVM
+        )
+    }
+
+    /// Opens BakerCalc's native `SaveRecipeSheet` pre-filled with a clean iteration name so the baker can
+    /// save the agreed coaching tweaks as a new recipe version while preserving the previous version untouched.
+    public func beginSaveCoachingAsNewIteration(
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        guard hasStagedCoachingChanges(recipeVM: recipeVM) else { return }
+        isPendingCoachingIterationSave = true
+
+        let baseName = recipeVM.recipeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextNum: Int = {
+            if let logID = activeCoachingLogID,
+               let log = bakeLogVM.logs.first(where: { $0.id == logID }) {
+                return log.bakeNumber + 1
+            }
+            return 2
+        }()
+        recipeVM.saveSheetDraftName = baseName.isEmpty
+            ? "Coached Formula (Bake #\(nextNum))"
+            : "\(baseName) (Bake #\(nextNum))"
+        recipeVM.saveSheetDraftSubtitle = ""
+        recipeVM.recipeStoreError = nil
+        recipeVM.isSaveRecipeSheetPresented = true
+    }
+
+    public func completePendingCoachingIterationSave(
+        savedRecipe: RecipePreset,
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        guard isPendingCoachingIterationSave else { return }
+        isPendingCoachingIterationSave = false
+
+        var summaryLines = stagedCoachingSummaryLines(recipeVM: recipeVM)
+        if summaryLines.isEmpty {
+            summaryLines = ["Saved new iteration \"\(savedRecipe.name)\" (\(savedRecipe.subtitle))"]
+        }
+        let outcome = CoachingCommitOutcome(
+            kind: .savedNewIteration,
+            targetRecipeID: savedRecipe.id,
+            targetRecipeName: savedRecipe.name,
+            summaryLines: summaryLines
+        )
+        finalizeCoachingCommit(
+            outcome: outcome,
+            recipeVM: recipeVM,
+            bakeLogVM: bakeLogVM
+        )
+    }
+
+    public func cancelPendingCoachingIterationSave() {
+        isPendingCoachingIterationSave = false
+    }
+
+    // MARK: - Private Coaching Helpers
+
+    private func finalizeCoachingCommit(
+        outcome: CoachingCommitOutcome,
+        recipeVM: RecipeViewModel,
+        bakeLogVM: BakeLogViewModel
+    ) {
+        captureCoachingBaseline(from: recipeVM)
+        coachingLastStepUndoSnapshot = nil
+        coachingLastAppliedDescription = nil
+        lastAppliedCoachingAction = nil
+        coachingCommitConfirmation = "Saved Next-Bake Plan (\(outcome.badgeLabel))"
+
+        if let logID = activeCoachingLogID {
+            persistActiveCoachingRecord(to: bakeLogVM, overridingCommitOutcome: outcome)
+
+            // Also record a durable recipe-linked learning in Persistent AI Memory when enabled
+            if isMemoryEnabled, let log = bakeLogVM.logs.first(where: { $0.id == logID }) {
+                let evalNote = log.evaluation.conciseTagSummary.isEmpty ? "" : " (\(log.evaluation.conciseTagSummary))"
+                let memoryItem = AgentMemoryItem(
+                    category: .recipeLearning,
+                    title: "\(outcome.targetRecipeName) — \(log.displayTitle) Coaching Tweaks",
+                    content: "After \(log.displayTitle)\(evalNote), agreed next-bake adjustments: \(outcome.summaryLines.joined(separator: "; ")).",
+                    tags: ["bake-coaching", "next-bake-plan"],
+                    linkedRecipeIDs: Array(Set([log.recipeID, outcome.targetRecipeID])),
+                    linkedFlourIDs: recipeVM.bakingContext.flourBlend.map(\.flourID),
+                    importance: 4,
+                    confidence: 0.95,
+                    source: .bakeOutcome
+                )
+                saveMemoryFromUI(memoryItem)
+            }
+        }
+    }
+
+    private func captureCoachingBaseline(from recipeVM: RecipeViewModel) {
+        coachingBaselineSnapshot = recipeVM.takeSnapshot()
+        coachingBaselineRecipeName = recipeVM.recipeName
+        coachingBaselineRecipeID = recipeVM.activeRecipeID
+    }
+
+    private func makeDiffSnapshot(from recipeVM: RecipeViewModel) -> BakerChatPromptBuilder.RecipeStateDiffSnapshot {
+        BakerChatPromptBuilder.RecipeStateDiffSnapshot(
+            recipeName: recipeVM.recipeName,
+            bakerNotes: recipeVM.bakerNotes,
+            loafCount: recipeVM.loafCount,
+            input: recipeVM.currentInput,
+            solved: recipeVM.solved,
+            context: recipeVM.bakingContext
+        )
+    }
+
+    private static func makeInput(from snap: RecipeViewModel.FormulaSnapshot) -> RecipeInput {
+        RecipeInput(
+            inputBasis: snap.inputBasis,
+            flourGrams: RecipeViewModel.parseNumber(snap.flourGramsText),
+            waterGrams: RecipeViewModel.parseNumber(snap.waterGramsText),
+            waterPercent: RecipeViewModel.parseNumber(snap.waterPercentText),
+            yeastGrams: RecipeViewModel.parseNumber(snap.yeastGramsText),
+            yeastPercent: RecipeViewModel.parseNumber(snap.yeastPercentText),
+            yeastType: snap.yeastType,
+            levainGrams: RecipeViewModel.parseNumber(snap.levainGramsText),
+            levainPercent: RecipeViewModel.parseNumber(snap.levainPercentText),
+            levainHydration: RecipeViewModel.parseNumber(snap.levainHydrationText) ?? 100.0,
+            saltGrams: RecipeViewModel.parseNumber(snap.saltGramsText),
+            saltPercent: RecipeViewModel.parseNumber(snap.saltPercentText),
+            targetDoughWeight: RecipeViewModel.parseNumber(snap.targetDoughWeightText)
+        )
+    }
+
+    private func hydrateCoachingState(from record: BakeCoachingRecord) {
+        coachingInteractionId = record.lastInteractionId
+        lastCoachingModel = record.lastModelUsed
+        coachingMessages = record.turns.map { turn in
+            BakerChatMessage(
+                id: turn.id,
+                role: turn.role == .user ? .user : .assistant,
+                model: turn.model,
+                rawText: turn.text,
+                displayText: turn.text,
+                thoughtSummary: turn.thoughtSummary,
+                proposals: turn.proposals,
+                appliedRecipeProposalIDs: Set(turn.appliedRecipeProposalIDs),
+                appliedProcessProposalIDs: Set(turn.appliedProcessProposalIDs)
+            )
+        }
+        coachingQuickReplies = record.turns.last(where: { $0.role == .assistant })?.suggestedReplies ?? []
+        let totalChars = record.turns.reduce(0) { $0 + $1.text.count }
+        estimatedCoachingHistoryTokens = max(1_200, totalChars / 4)
+    }
+
+    private func persistActiveCoachingRecord(
+        to bakeLogVM: BakeLogViewModel,
+        overridingCommitOutcome: CoachingCommitOutcome? = nil
+    ) {
+        guard let logID = activeCoachingLogID else { return }
+        let existingOutcome = bakeLogVM.logs.first(where: { $0.id == logID })?.coaching?.commitOutcome
+
+        let nonEmptyMessages = coachingMessages.filter {
+            !$0.isStreaming && !$0.displayText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        let lastAssistantID = nonEmptyMessages.last(where: { $0.role == .assistant })?.id
+
+        var agreed: [BakerConsultantProposal] = []
+        let turns: [CoachingTranscriptTurn] = nonEmptyMessages.map { msg in
+            for p in msg.proposals where msg.isProposalRecipeApplied(p) || msg.isProposalProcessApplied(p) {
+                if !agreed.contains(where: { $0.id == p.id }) {
+                    agreed.append(p)
+                }
+            }
+            return CoachingTranscriptTurn(
+                id: msg.id,
+                role: msg.role == .user ? .user : .assistant,
+                text: msg.displayText,
+                thoughtSummary: msg.thoughtSummary,
+                proposals: msg.proposals,
+                suggestedReplies: (msg.id == lastAssistantID) ? coachingQuickReplies : [],
+                appliedRecipeProposalIDs: Array(msg.appliedRecipeProposalIDs).sorted(),
+                appliedProcessProposalIDs: Array(msg.appliedProcessProposalIDs).sorted(),
+                model: msg.model
+            )
+        }
+
+        let record = BakeCoachingRecord(
+            lastInteractionId: coachingInteractionId,
+            lastModelUsed: lastCoachingModel,
+            turns: turns,
+            agreedProposals: agreed,
+            commitOutcome: overridingCommitOutcome ?? existingOutcome,
+            updatedAt: Date()
+        )
+        bakeLogVM.saveCoachingRecord(record, forLogID: logID)
     }
 }

@@ -13,6 +13,8 @@ private extension Color {
 struct ContentView: View {
     @Bindable var viewModel: RecipeViewModel
     @Bindable var auditViewModel: RecipeAuditViewModel
+    @Bindable var bakeLogViewModel: BakeLogViewModel
+    @Bindable var updateViewModel: AppUpdateViewModel
     let onPrint: () -> Void
     let onExportPDF: () -> Void
 
@@ -71,19 +73,45 @@ struct ContentView: View {
             .frame(minWidth: 460)
             .background(Color(nsColor: .underPageBackgroundColor))
 
-            // Right Pane: Permanent AI Baker Consultant & Recipe Check Panel
-            AIRecipeAuditView(recipeVM: viewModel, auditVM: auditViewModel)
+            // Right Pane: Permanent AI Baker Consultant, Bake Coach & Recipe Check Panel
+            AIRecipeAuditView(recipeVM: viewModel, auditVM: auditViewModel, bakeLogVM: bakeLogViewModel)
                 .frame(minWidth: 400, idealWidth: 470, maxWidth: 620)
         }
         .frame(minWidth: 1240, minHeight: 680)
+        .appUpdateOverlay(updateVM: updateViewModel)
         .sheet(isPresented: $viewModel.isSaveRecipeSheetPresented) {
-            SaveRecipeSheet(viewModel: viewModel)
+            SaveRecipeSheet(
+                viewModel: viewModel,
+                onDidSaveRecipe: { saved in
+                    auditViewModel.completePendingCoachingIterationSave(
+                        savedRecipe: saved,
+                        recipeVM: viewModel,
+                        bakeLogVM: bakeLogViewModel
+                    )
+                },
+                onDidCancel: {
+                    auditViewModel.cancelPendingCoachingIterationSave()
+                }
+            )
         }
         .sheet(isPresented: $viewModel.isManageRecipesSheetPresented) {
-            ManageSavedRecipesSheet(viewModel: viewModel)
+            ManageSavedRecipesSheet(viewModel: viewModel, bakeLogVM: bakeLogViewModel)
         }
         .sheet(isPresented: $viewModel.isFlourDatabaseSheetPresented) {
             FlourDatabaseSheet(viewModel: viewModel, auditViewModel: auditViewModel)
+        }
+        .sheet(isPresented: $bakeLogViewModel.isSheetPresented) {
+            BakeLogSheetView(
+                recipeVM: viewModel,
+                bakeLogVM: bakeLogViewModel,
+                onStartCoaching: { log in
+                    auditViewModel.startOrResumeBakeCoaching(
+                        for: log,
+                        recipeVM: viewModel,
+                        bakeLogVM: bakeLogViewModel
+                    )
+                }
+            )
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -172,6 +200,17 @@ struct ContentView: View {
                     Label("Flour DB", systemImage: "leaf.circle")
                 }
                 .help("Browse, add, modify, or delete European & custom flours (⇧⌘F)")
+
+                Button {
+                    bakeLogViewModel.openBrowser(forRecipeID: viewModel.activeRecipeID)
+                } label: {
+                    let activeLogsCount = viewModel.activeRecipeID.map { bakeLogViewModel.logs(forRecipeID: $0).count } ?? 0
+                    Label(
+                        activeLogsCount > 0 ? "Baker's Log (\(activeLogsCount))" : "Baker's Log",
+                        systemImage: "list.clipboard"
+                    )
+                }
+                .help("Record or inspect Baker's Logs and launch Interactive AI Bake Coaching (⇧⌘L)")
             }
 
             ToolbarItemGroup(placement: .automatic) {
@@ -312,10 +351,81 @@ struct ContentView: View {
                     .font(.caption2)
                     .foregroundStyle(.red)
             }
+
+            Divider()
+
+            bakersLogQuickStrip
         }
         .padding(14)
         .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.subtleBorder.opacity(0.6), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var bakersLogQuickStrip: some View {
+        let recipeLogs = viewModel.activeRecipeID.map { bakeLogViewModel.logs(forRecipeID: $0) } ?? []
+        HStack(spacing: 8) {
+            Image(systemName: "list.clipboard")
+                .font(.caption)
+                .foregroundStyle(Color.bakeryAmber)
+
+            if let latest = recipeLogs.first {
+                Button {
+                    bakeLogViewModel.openBrowser(forRecipeID: latest.recipeID, selectingLogID: latest.id)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("\(recipeLogs.count) bake\(recipeLogs.count == 1 ? "" : "s")")
+                            .font(.caption.weight(.medium))
+                        Text("·")
+                            .foregroundStyle(.tertiary)
+                        Text(latest.displayTitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let rating = latest.evaluation.overallRating {
+                            Text("★\(rating)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.bakeryAmber)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .help("Open Baker's Log history for this recipe")
+            } else {
+                Text("No bakes logged yet")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                bakeLogViewModel.startNewLogFromWorkspace(recipeVM: viewModel)
+            } label: {
+                Label("Log Bake", systemImage: "plus")
+                    .font(.caption2.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .help("Record a new Baker's Log entry for this formula (⌥⌘L)")
+
+            if let latest = recipeLogs.first {
+                Button {
+                    auditViewModel.startOrResumeBakeCoaching(
+                        for: latest,
+                        recipeVM: viewModel,
+                        bakeLogVM: bakeLogViewModel
+                    )
+                } label: {
+                    Label("Coach", systemImage: "sparkles")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.bakeryAmber)
+                .controlSize(.mini)
+                .help("Collaborate with the AI Bake Coach on \(latest.displayTitle)")
+            }
+        }
     }
 
     private var inputBasisCard: some View {

@@ -7,17 +7,20 @@ import BakerCalcCore
 public final class LiveAgentWorkspaceGateway: AgentWorkspaceGateway {
     private let recipeVM: RecipeViewModel
     private let memoryStore: AgentMemoryStore
+    private let bakeLogStore: BakeLogStore
     private let undoJournal: AgentActionUndoJournal
     private let onMemoriesChanged: @MainActor ([AgentMemoryItem]) -> Void
 
     public init(
         recipeVM: RecipeViewModel,
         memoryStore: AgentMemoryStore,
+        bakeLogStore: BakeLogStore = .default,
         undoJournal: AgentActionUndoJournal,
         onMemoriesChanged: @escaping @MainActor ([AgentMemoryItem]) -> Void
     ) {
         self.recipeVM = recipeVM
         self.memoryStore = memoryStore
+        self.bakeLogStore = bakeLogStore
         self.undoJournal = undoJournal
         self.onMemoriesChanged = onMemoriesChanged
     }
@@ -297,6 +300,12 @@ public final class LiveAgentWorkspaceGateway: AgentWorkspaceGateway {
             recipeVM?.restoreKitchenProfileSnapshot(prevProfile, context: prevContext)
         }
         return AgentMutationOutcome(value: updated, summary: "Updated saved kitchen defaults", undoToken: token)
+    }
+
+    // MARK: - Baker's Logs
+
+    public func allBakeLogs() async -> [BakeLogEntry] {
+        (try? bakeLogStore.loadLogs()) ?? []
     }
 
     // MARK: - Persistent Memory

@@ -14,6 +14,7 @@ private extension Color {
 struct AIRecipeAuditView: View {
     @Bindable var recipeVM: RecipeViewModel
     @Bindable var auditVM: RecipeAuditViewModel
+    @Bindable var bakeLogVM: BakeLogViewModel
     @FocusState private var isFollowUpFocused: Bool
 
     private let quickFollowUps: [String] = [
@@ -34,6 +35,8 @@ struct AIRecipeAuditView: View {
 
             if auditVM.activeTab == .chat {
                 BakerConsultantChatView(recipeVM: recipeVM, auditVM: auditVM)
+            } else if auditVM.activeTab == .coach {
+                BakeCoachingView(recipeVM: recipeVM, auditVM: auditVM, bakeLogVM: bakeLogVM)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -106,12 +109,27 @@ struct AIRecipeAuditView: View {
     // MARK: - Header Bar
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: auditVM.activeTab == .chat ? "bubble.left.and.bubble.right.fill" : "sparkles")
+        let headerIcon: String = {
+            switch auditVM.activeTab {
+            case .chat: return "bubble.left.and.bubble.right.fill"
+            case .coach: return "list.clipboard.fill"
+            case .audit: return "sparkles"
+            }
+        }()
+        let headerTitle: String = {
+            switch auditVM.activeTab {
+            case .chat: return "AI Baker Consultant"
+            case .coach: return "AI Bake Coach"
+            case .audit: return "AI Recipe Check"
+            }
+        }()
+
+        return HStack(spacing: 8) {
+            Image(systemName: headerIcon)
                 .foregroundStyle(Color.auditAmber)
                 .font(.headline)
 
-            Text(auditVM.activeTab == .chat ? "AI Baker Consultant" : "AI Recipe Check")
+            Text(headerTitle)
                 .font(.headline)
                 .lineLimit(1)
 
@@ -119,6 +137,23 @@ struct AIRecipeAuditView: View {
 
             if auditVM.activeTab == .chat {
                 newChatHeaderControl
+            } else if auditVM.activeTab == .coach, !auditVM.coachingMessages.isEmpty {
+                Button {
+                    auditVM.restartActiveCoaching(recipeVM: recipeVM, bakeLogVM: bakeLogVM)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("Re-analyze")
+                            .font(.caption.weight(.medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .disabled(auditVM.isSendingCoaching)
+                .help("Re-run fresh AI diagnosis after editing your bake log or photos")
             }
         }
         .padding(.horizontal, 14)
@@ -283,7 +318,7 @@ struct AIRecipeAuditView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: tab == .audit ? "sparkles" : "bubble.left.and.bubble.right.fill")
+                        Image(systemName: tabIcon(for: tab))
                             .font(.caption2)
                         Text(tab.rawValue)
                             .font(.caption.weight(isSelected ? .semibold : .medium))
@@ -305,6 +340,14 @@ struct AIRecipeAuditView: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
         .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private func tabIcon(for tab: AIInspectorTab) -> String {
+        switch tab {
+        case .chat: return "bubble.left.and.bubble.right.fill"
+        case .coach: return "list.clipboard.fill"
+        case .audit: return "sparkles"
+        }
     }
 
     private var discussInChatCallout: some View {

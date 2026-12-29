@@ -82,6 +82,8 @@ public struct AgentToolDispatcher: Sendable {
                     return await handleGetRecipe(call)
                 }
                 return await handleListRecipes(call)
+            case AgentToolCatalog.Name.listBakeLogs:
+                return await handleListBakeLogs(call)
             case AgentToolCatalog.Name.getRecipe:
                 return await handleGetRecipe(call)
             case AgentToolCatalog.Name.upsertRecipe:
@@ -1008,6 +1010,112 @@ public struct AgentToolDispatcher: Sendable {
             return errorResult(call, "Saved recipe with id '\(id)' not found.")
         }
         return okResult(call, json: Self.encodeRecipeFull(recipe), summary: "Read \"\(recipe.name)\"")
+    }
+
+    private func handleListBakeLogs(_ call: AgentFunctionCall) async -> AgentFunctionResult {
+        let all = await gateway.allBakeLogs()
+        let iso = ISO8601DateFormatter()
+
+        if let exactID = call.arguments["id"]?.trimmedStringValue {
+            guard let log = all.first(where: { $0.id == exactID }) else {
+                return errorResult(call, "Bake log with id '\(exactID)' not found.")
+            }
+            var full: [String: Any] = [
+                "id": log.id,
+                "recipe_id": log.recipeID,
+                "recipe_name": log.recipeSnapshot.recipeName,
+                "bake_number": log.bakeNumber,
+                "display_title": log.displayTitle,
+                "baked_at": iso.string(from: log.bakedAt),
+                "as_baked_formula": log.recipeSnapshot.subtitle,
+                "temperatures": [
+                    "ambient_c": log.temperatures.ambientTempC,
+                    "flour_c": log.temperatures.flourTempC,
+                    "water_c": log.temperatures.waterTempC,
+                    "final_dough_fdt_c": log.temperatures.finalDoughTempC,
+                    "cold_retard_c": log.temperatures.coldRetardTempC
+                ],
+                "stages": log.stages.map { stage -> [String: Any] in
+                    var s: [String: Any] = ["phase": stage.phase]
+                    if let pDur = stage.plannedDuration { s["planned_duration"] = pDur }
+                    if !stage.actualTimeOrDuration.isEmpty { s["actual_time_or_duration"] = stage.actualTimeOrDuration }
+                    if !stage.tempOrRise.isEmpty { s["temp_or_rise"] = stage.tempOrRise }
+                    if !stage.notes.isEmpty { s["notes"] = stage.notes }
+                    return s
+                },
+                "evaluation": [
+                    "overall_rating": log.evaluation.overallRating as Any,
+                    "summary": log.evaluation.conciseTagSummary,
+                    "what_worked_well": log.evaluation.whatWorkedWell,
+                    "what_to_improve": log.evaluation.whatToImprove
+                ],
+                "photo_count": log.photos.count
+            ]
+            if let commit = log.coaching?.commitOutcome {
+                full["coaching_outcome"] = [
+                    "action": commit.badgeLabel,
+                    "adjustments": commit.summaryLines
+                ]
+            }
+            return okResult(call, json: full, summary: "Read \(log.displayTitle) (\(log.recipeSnapshot.recipeName))")
+        }
+
+        let recipeIDFilter = call.arguments["recipe_id"]?.trimmedStringValue
+        let query = call.arguments["query"]?.trimmedStringValue
+        let limit = max(1, min(100, call.arguments["limit"]?.intValue ?? 20))
+
+        let filtered = all.filter { log in
+            if let recipeIDFilter, log.recipeID != recipeIDFilter { return false }
+            if let query {
+                let haystack = [
+                    log.recipeSnapshot.recipeName,
+                    log.title,
+                    log.displayTitle,
+                    log.evaluation.conciseTagSummary,
+                    log.evaluation.whatWorkedWell,
+                    log.evaluation.whatToImprove,
+                    log.stages.map(\.notes).joined(separator: " ")
+                ].joined(separator: " ")
+                if !Self.textMatchesFreeTokens(haystack, query: query) { return false }
+            }
+            return true
+        }
+
+        let sliced = Array(filtered.prefix(limit))
+        let rows: [[String: Any]] = sliced.map { log in
+            var row: [String: Any] = [
+                "id": log.id,
+                "recipe_id": log.recipeID,
+                "recipe_name": log.recipeSnapshot.recipeName,
+                "bake_number": log.bakeNumber,
+                "display_title": log.displayTitle,
+                "baked_at": iso.string(from: log.bakedAt),
+                "as_baked_formula": log.recipeSnapshot.subtitle,
+                "is_coached": log.isCoached,
+                "photo_count": log.photos.count
+            ]
+            if !log.temperatures.finalDoughTempC.isEmpty {
+                row["fdt_c"] = log.temperatures.finalDoughTempC
+            }
+            if !log.evaluation.conciseTagSummary.isEmpty {
+                row["evaluation_summary"] = log.evaluation.conciseTagSummary
+            }
+            if !log.evaluation.whatToImprove.isEmpty {
+                row["what_to_improve"] = log.evaluation.whatToImprove
+            }
+            if let commit = log.coaching?.commitOutcome {
+                row["agreed_next_bake_plan"] = commit.summaryLines
+            }
+            return row
+        }
+
+        let payload: [String: Any] = [
+            "total_bake_logs": all.count,
+            "matched_count": filtered.count,
+            "returned_count": rows.count,
+            "bake_logs": rows
+        ]
+        return okResult(call, json: payload, summary: "Listed \(rows.count) bake log\(rows.count == 1 ? "" : "s")")
     }
 
     private func handleCreateRecipe(_ call: AgentFunctionCall, turnGroupID: String) async throws -> AgentFunctionResult {

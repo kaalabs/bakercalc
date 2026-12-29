@@ -453,6 +453,73 @@ public enum ModelRoutingPlan {
         }
     }
 
+    /// Stage 1 of Interactive AI Bake Coaching:
+    /// - Kickoff Turn (`isKickoffTurn == true`): Uses `gemini-4-carbon` (`medium`) in `.bestFit` when multimodal photos
+    ///   combine with a complex multi-flour/hybrid formula, and `gemini-4-neon` (`medium`) for standard post-bake diagnosis.
+    /// - Follow-Up Turns (`isKickoffTurn == false`): Keeps `stickyModel` whenever photos or >= `implicitCacheStickinessThreshold`
+    ///   tokens are cached on `previous_interaction_id` so base64 photos are never re-ingested uncached across models.
+    public static func bakeCoachingTurn(
+        mode: AIModelRoutingMode,
+        isKickoffTurn: Bool,
+        hasPhotos: Bool = false,
+        isComplexFormula: Bool = false,
+        followUpComplexity: ChatTurnComplexity = .standard,
+        stickyModel: GeminiAuditModel? = nil,
+        estimatedHistoryTokens: Int = 0
+    ) -> WorkflowStageConfig {
+        switch mode {
+        case .bestFit:
+            if isKickoffTurn {
+                let model: GeminiAuditModel = (hasPhotos && isComplexFormula) ? .carbon : .neon
+                return WorkflowStageConfig(model: model, thinkingLevel: "medium")
+            }
+
+            if let sticky = stickyModel,
+               (hasPhotos || estimatedHistoryTokens >= implicitCacheStickinessThreshold) {
+                return WorkflowStageConfig(
+                    model: sticky,
+                    thinkingLevel: followUpComplexity == .simple ? "low" : "medium"
+                )
+            }
+
+            switch followUpComplexity {
+            case .simple:
+                return WorkflowStageConfig(model: stickyModel ?? .helium, thinkingLevel: stickyModel == nil ? "minimal" : "low")
+            case .standard:
+                return WorkflowStageConfig(model: stickyModel ?? .neon, thinkingLevel: "medium")
+            case .deepReengineering:
+                return WorkflowStageConfig(model: .carbon, thinkingLevel: "medium")
+            }
+
+        case .fastFreeTier:
+            if isKickoffTurn {
+                return WorkflowStageConfig(model: .helium, thinkingLevel: "medium")
+            }
+            return WorkflowStageConfig(
+                model: .helium,
+                thinkingLevel: followUpComplexity == .simple ? "minimal" : "medium"
+            )
+
+        case .manualCarbon:
+            return WorkflowStageConfig(
+                model: .carbon,
+                thinkingLevel: (!isKickoffTurn && followUpComplexity == .simple) ? "low" : "medium"
+            )
+
+        case .manualNeon:
+            return WorkflowStageConfig(
+                model: .neon,
+                thinkingLevel: (!isKickoffTurn && followUpComplexity == .simple) ? "low" : "medium"
+            )
+
+        case .manualHelium:
+            return WorkflowStageConfig(
+                model: .helium,
+                thinkingLevel: (!isKickoffTurn && followUpComplexity == .simple) ? "minimal" : "medium"
+            )
+        }
+    }
+
     private static func tierRank(_ model: GeminiAuditModel) -> Int {
         switch model {
         case .helium: return 0

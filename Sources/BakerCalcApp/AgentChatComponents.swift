@@ -414,3 +414,330 @@ struct MessageFeedbackBar: View {
         .padding(.top, 2)
     }
 }
+
+// MARK: - Clean Multi-Paragraph Markdown Rendering
+
+struct MarkdownMessageText: View {
+    let text: String
+
+    var body: some View {
+        let blocks = text
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                let lines = block.components(separatedBy: .newlines)
+                if lines.count > 1 {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            Text(LocalizedStringKey(line))
+                                .font(.body)
+                                .lineSpacing(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                } else {
+                    Text(LocalizedStringKey(block))
+                        .font(.body)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Shared Interactive Proposal Diff Card (Used by Baker Chat & Bake Coach)
+
+struct ConsultantProposalCard: View {
+    let proposal: BakerConsultantProposal
+    let recipeVM: RecipeViewModel
+    @Bindable var auditVM: RecipeAuditViewModel
+    let isRecipeApplied: Bool
+    let isProcessApplied: Bool
+    let isFullyApplied: Bool
+    let onApply: (ProposalApplyScope) -> Void
+
+    private var isProcessExpanded: Bool {
+        !auditVM.collapsedChatProcessProposalIDs.contains(proposal.id)
+    }
+
+    var body: some View {
+        let recipeDiffs = buildRecipeDiffs()
+
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Label(proposal.kindLabel.uppercased(), systemImage: kindIcon)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(kindColor.opacity(0.15), in: Capsule())
+                    .foregroundStyle(kindColor)
+
+                Spacer()
+
+                if isFullyApplied {
+                    Label("Staged in Workspace", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.agentTeal)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(proposal.title)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !proposal.rationale.isEmpty {
+                    Text(proposal.rationale)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !recipeDiffs.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("RECIPE ALTERATIONS")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.agentAmber)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(recipeDiffs) { diff in
+                            HStack(spacing: 6) {
+                                Text(diff.label)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 6)
+                                if let before = diff.before, !before.isEmpty, before != diff.after {
+                                    Text(before)
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.tertiary)
+                                        .strikethrough()
+                                    Image(systemName: "arrow.right")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundStyle(Color.agentAmber)
+                                }
+                                Text(diff.after)
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+
+            if let process = proposal.process, process.hasChanges {
+                VStack(alignment: .leading, spacing: 5) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            if isProcessExpanded {
+                                auditVM.collapsedChatProcessProposalIDs.insert(proposal.id)
+                            } else {
+                                auditVM.collapsedChatProcessProposalIDs.remove(proposal.id)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: isProcessExpanded ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                            Text("PROCESS UPDATE")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.agentTeal)
+                            Text("· \(process.modeSummaryLabel)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isProcessExpanded {
+                        processPreviewBox(process)
+                    }
+                }
+            }
+
+            Divider()
+
+            actionBar
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            isFullyApplied ? Color.agentTeal.opacity(0.06) : Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: 11)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .stroke(
+                    isFullyApplied ? Color.agentTeal.opacity(0.45) : kindColor.opacity(0.40),
+                    lineWidth: 1.1
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func processPreviewBox(_ process: RecipeProcessChange) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let steps = process.steps, !steps.isEmpty {
+                ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
+                    HStack(alignment: .top, spacing: 6) {
+                        if process.mode == .replaceSteps {
+                            Text("\(idx + 1)")
+                                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                .foregroundStyle(Color.agentTeal)
+                                .frame(width: 16, height: 16)
+                                .background(Color.agentTeal.opacity(0.14), in: Circle())
+                        } else {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(Color.agentTeal)
+                                .padding(.top, 2)
+                        }
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            if !step.phase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(step.phase.uppercased())
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color.agentTeal)
+                            }
+                            Text(step.instruction)
+                                .font(.caption2)
+                                .lineSpacing(1.2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                    if idx < steps.count - 1 {
+                        Divider().opacity(0.4)
+                    }
+                }
+            } else if let noteText = process.noteText {
+                Text(noteText)
+                    .font(.caption2)
+                    .lineSpacing(1.3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.agentBorder.opacity(0.55), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private var actionBar: some View {
+        if proposal.hasRecipeChanges && proposal.hasProcessChanges {
+            HStack(spacing: 7) {
+                Button {
+                    onApply(.all)
+                } label: {
+                    Label(isFullyApplied ? "Re-apply All" : "Apply All", systemImage: isFullyApplied ? "checkmark" : "wand.and.stars")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isFullyApplied ? .agentTeal : .agentAmber)
+                .controlSize(.small)
+
+                Button {
+                    onApply(.recipeOnly)
+                } label: {
+                    Label(isRecipeApplied ? "Recipe ✓" : "Recipe Only", systemImage: "slider.horizontal.3")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    onApply(.processOnly)
+                } label: {
+                    Label(isProcessApplied ? "Process ✓" : "Process Only", systemImage: "list.bullet.clipboard")
+                        .font(.caption2.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Spacer()
+            }
+        } else if proposal.hasRecipeChanges {
+            HStack {
+                Spacer()
+                Button {
+                    onApply(.recipeOnly)
+                } label: {
+                    Label(
+                        isRecipeApplied ? "Incorporated in Recipe" : "Incorporate into Recipe",
+                        systemImage: isRecipeApplied ? "checkmark.circle.fill" : "wand.and.stars"
+                    )
+                    .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isRecipeApplied ? .agentTeal : .agentAmber)
+                .controlSize(.small)
+            }
+        } else if proposal.hasProcessChanges {
+            HStack {
+                Spacer()
+                Button {
+                    onApply(.processOnly)
+                } label: {
+                    Label(
+                        isProcessApplied ? "Incorporated in Process" : "Incorporate into Process",
+                        systemImage: isProcessApplied ? "checkmark.circle.fill" : "square.and.pencil"
+                    )
+                    .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.agentTeal)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private func buildRecipeDiffs() -> [ChangeDiffItem] {
+        var diffs: [ChangeDiffItem] = []
+        if let formula = proposal.formula {
+            diffs.append(contentsOf: formula.diffItems(
+                currentInput: recipeVM.currentInput,
+                currentSolved: recipeVM.solved,
+                currentLoafCount: recipeVM.loafCount
+            ))
+        }
+        if let metadata = proposal.metadata {
+            diffs.append(contentsOf: metadata.diffItems(currentContext: recipeVM.bakingContext))
+        }
+        return diffs
+    }
+
+    private var kindIcon: String {
+        switch (proposal.hasRecipeChanges, proposal.hasProcessChanges) {
+        case (true, true): return "wand.and.stars"
+        case (true, false): return "slider.horizontal.3"
+        case (false, true): return "list.bullet.clipboard"
+        case (false, false): return "sparkles"
+        }
+    }
+
+    private var kindColor: Color {
+        switch (proposal.hasRecipeChanges, proposal.hasProcessChanges) {
+        case (true, true): return .agentAmber
+        case (true, false): return .agentAmber
+        case (false, true): return .agentTeal
+        case (false, false): return .secondary
+        }
+    }
+}

@@ -11,6 +11,8 @@ private extension Color {
 /// Sheet for saving the current formula as a persisted recipe in the Recipes picker.
 struct SaveRecipeSheet: View {
     @Bindable var viewModel: RecipeViewModel
+    var onDidSaveRecipe: ((RecipePreset) -> Void)? = nil
+    var onDidCancel: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @FocusState private var isNameFocused: Bool
 
@@ -137,6 +139,7 @@ struct SaveRecipeSheet: View {
             // Footer Actions
             HStack {
                 Button("Cancel") {
+                    onDidCancel?()
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
@@ -155,6 +158,9 @@ struct SaveRecipeSheet: View {
                             customSubtitle: viewModel.saveSheetDraftSubtitle,
                             overwriteID: existing.id
                         ) {
+                            if let saved = viewModel.activeSavedRecipe {
+                                onDidSaveRecipe?(saved)
+                            }
                             dismiss()
                         }
                     }
@@ -202,6 +208,9 @@ struct SaveRecipeSheet: View {
             customSubtitle: viewModel.saveSheetDraftSubtitle,
             overwriteID: nil
         ) {
+            if let saved = viewModel.activeSavedRecipe {
+                onDidSaveRecipe?(saved)
+            }
             dismiss()
         }
     }
@@ -210,6 +219,7 @@ struct SaveRecipeSheet: View {
 /// Sheet for inspecting, loading, renaming, duplicating, and deleting saved user recipes.
 struct ManageSavedRecipesSheet: View {
     @Bindable var viewModel: RecipeViewModel
+    var bakeLogVM: BakeLogViewModel? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -375,6 +385,10 @@ struct ManageSavedRecipesSheet: View {
                             if let count = recipe.loafCount {
                                 Text(count == 1 ? "1 loaf" : "\(count) loaves")
                             }
+                            if let logCount = bakeLogVM?.logs(forRecipeID: recipe.id).count, logCount > 0 {
+                                Text("\(logCount) bake log\(logCount == 1 ? "" : "s")")
+                                    .foregroundStyle(Color.sheetAmber)
+                            }
                             if let savedAt = recipe.savedAt {
                                 Text("Saved \(savedAt.formatted(date: .abbreviated, time: .shortened))")
                             }
@@ -386,6 +400,16 @@ struct ManageSavedRecipesSheet: View {
                     Spacer()
 
                     HStack(spacing: 6) {
+                        if let bakeLogVM {
+                            Button("Logs") {
+                                dismiss()
+                                bakeLogVM.openBrowser(forRecipeID: recipe.id)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .help("View Baker's Logs for \(recipe.name)")
+                        }
+
                         Button("Load") {
                             viewModel.applyPreset(recipe)
                             dismiss()

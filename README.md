@@ -31,6 +31,11 @@ A native macOS baker's recipe calculator built with SwiftUI & AppKit using profe
   - **Best Fit (Auto) Routing (Default):** Matches each workflow stage to the optimal Gemini model — **`gemini-4-carbon`** (`medium` + Python `code_execution` when needed) for complex recipe audits & deep formula re-engineering, **`gemini-4-neon`** for standard recipe audits, **`gemini-helium`** for fast audit follow-ups & consistency patches, everyday Baker Consultant chat, and parallel Search+URL flour research, **`gemini-decision-2`** (`v1beta/decisions`) for zero-output-token routing, proposal gating, consistency checks, and flour grounding audits, and **`gemini-3.5-flash-lite`** (`minimal`) for mechanical proposal extraction & sub-second API key validation. Also includes a **Fast / Free Tier** profile (`gemini-helium` + `gemini-decision-2`) and optional manual model pins in **AI Settings** (`⌘,`).
   - Streams live reasoning summaries while evaluating your recipe, then renders a structured report with a **Verdict**, **Benchmark Comparison Table** (Tartine, Hamelman, SFBI, The Perfect Loaf), **Prioritized Recommendations** with **one-click Formula Adjustments & Undo**, **Missing Variable Assumptions**, **Revised Baker's Notes** (one-click apply for A5 printing), and **Stateful Follow-Up Q&A** (`previous_interaction_id`).
   - Configure your Gemini API key securely in **macOS Keychain** via **AI Settings** (`⌘,`), or export `GEMINI_API_KEY` in your shell environment.
+- **Automatic Self-Updating (GitHub Releases)**:
+  - Periodically checks [GitHub Releases](https://github.com/kaalabs/bakercalc/releases) every 5 minutes in the background for newer macOS `.dmg` releases and verifies every download against its **SHA-256 digest** before staging or installing.
+  - **Floating Liquid Glass Update Pill & Anchored Popover**: Hidden when up to date; floats unobtrusively in the bottom-right corner when an update is available, downloading (with circular progress ring), or ready to install. Clicking opens a 308pt popover with version/size/date metadata, `Skip`, `Later`, `Install and Relaunch` / `Relaunch Now`, and `View Release Notes`. Supports `⇧⌘U` when an update is ready and **BakerCalc → Check for Updates…** in the app menu.
+  - **Settings → Updates (`⌘,`)**: Shows installed version and build number, manual **Check for Updates**, **Automatic Updates** mode (`Off`, `Notify`, `Download`), and **Update Channel** (`Stable`, `Pre-release`).
+  - **Native macOS Safe Replacement**: Silently mounts the verified `.dmg`, checks bundle ID (`com.bakercalc.mac`), marketing version, `codesign --verify --deep --strict`, and signing team continuity, atomically swaps `BakerCalc.app` (with administrator elevation prompt if installed in a protected folder), and relaunches automatically.
 
 ## Quick Start
 
@@ -40,9 +45,11 @@ Double-click `build/BakerCalc.app` in Finder, or run:
 open build/BakerCalc.app
 ```
 
-### Build `.app` Bundle from Source
+### Build `.app` Bundle & Release `.dmg` from Source
 ```bash
-./scripts/build_app.sh
+./scripts/build_app.sh          # Build build/BakerCalc.app
+./scripts/build_app.sh --dmg    # Also package build/BakerCalc-v<version>-macOS-<arch>.dmg
+./scripts/bump-version.sh patch # Bump patch version & build number in AppVersion.swift
 ```
 
 ### Run Unit Tests

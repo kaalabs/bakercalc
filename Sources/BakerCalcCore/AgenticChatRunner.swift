@@ -851,7 +851,7 @@ public final class AgenticChatRunner: Sendable {
         let listIntent = lower.hasPrefix("list ") || lower.hasPrefix("show ") || lower.hasPrefix("what ")
             || lower.hasPrefix("which ") || lower.hasPrefix("how many ") || lower.hasPrefix("summarize ")
             || lower.hasPrefix("describe ") || lower.contains("list all") || lower.contains("show all")
-        let targetEntity = lower.contains("flour") || lower.contains("recipe") || lower.contains("formula") || lower.contains("memor")
+        let targetEntity = lower.contains("flour") || lower.contains("recipe") || lower.contains("formula") || lower.contains("memor") || lower.contains("bake log") || lower.contains("baker's log") || lower.contains("bakers log")
         return listIntent && targetEntity
     }
 
