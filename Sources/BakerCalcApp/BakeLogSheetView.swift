@@ -1302,7 +1302,7 @@ private struct FlowChipWrap<Content: View>: View {
     }
 }
 
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

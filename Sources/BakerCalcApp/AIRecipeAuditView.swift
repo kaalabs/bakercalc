@@ -9,8 +9,7 @@ private extension Color {
     static let auditBorder = Color(nsColor: .separatorColor)
 }
 
-/// Native macOS Inspector panel for AI Recipe Auditing, Optimization Suggestions,
-/// One-Click Formula Adjustments, and Stateful Follow-Up Q&A powered by Gemini 4.
+/// Native macOS Inspector panel for AI Recipe Check, Baker Consultant Chat, and Multimodal Bake Coach.
 struct AIRecipeAuditView: View {
     @Bindable var recipeVM: RecipeViewModel
     @Bindable var auditVM: RecipeAuditViewModel
@@ -24,6 +23,8 @@ struct AIRecipeAuditView: View {
     var body: some View {
         let solved = recipeVM.solved
         let isStale = auditVM.isFormulaModifiedSinceAudit(recipeVM: recipeVM)
+        let approvalItems = auditVM.approvalItems(for: recipeVM)
+        let showsInlineApprovalUndo = auditVM.hasActiveAuditUndoContext && auditVM.result != nil && !approvalItems.isEmpty
 
         VStack(spacing: 0) {
             headerBar
@@ -36,12 +37,12 @@ struct AIRecipeAuditView: View {
                 BakeCoachingView(recipeVM: recipeVM, auditVM: auditVM, bakeLogVM: bakeLogVM)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         if !auditVM.hasAPIKey {
                             missingKeyBanner
                         }
 
-                        if let appliedText = auditVM.lastAppliedDescription {
+                        if let appliedText = auditVM.lastAppliedDescription, !showsInlineApprovalUndo {
                             undoAppliedBanner(appliedText)
                         }
 
@@ -65,32 +66,20 @@ struct AIRecipeAuditView: View {
 
                         if let auditResult = auditVM.result {
                             verdictCard(report: auditResult.report)
-                            benchmarksCard(benchmarks: auditResult.report.benchmarks)
 
-                            if auditVM.canApplyCombinedFormulaAndNotes(for: recipeVM) {
-                                synchronizedApplyBanner
+                            if !auditResult.report.benchmarks.isEmpty {
+                                benchmarksCard(benchmarks: auditResult.report.benchmarks)
                             }
 
-                            if auditResult.report.sortedRecommendations.isEmpty {
-                                convergedBenchReadyCard(report: auditResult.report)
-                            } else {
-                                recommendationsSection(recommendations: auditResult.report.sortedRecommendations)
+                            if !auditResult.report.sortedRecommendations.isEmpty {
+                                conclusionsSection(recommendations: auditResult.report.sortedRecommendations)
                             }
 
-                            if !auditResult.report.missingVariables.isEmpty {
-                                missingVariablesCard(items: auditResult.report.missingVariables)
-                            }
-
-                            if let formattedNotes = auditResult.report.formattedRevisedBakersNotes {
-                                revisedNotesCard(
-                                    steps: auditResult.report.effectiveBakingSteps,
-                                    formattedNotes: formattedNotes
-                                )
+                            if !approvalItems.isEmpty {
+                                modificationApprovalCard(items: approvalItems)
                             }
 
                             metadataFooter(auditResult: auditResult)
-
-                            discussInChatCallout
 
                             followUpSection
                         } else if !auditVM.isRunningAudit && auditVM.phase == .idle {
@@ -388,34 +377,6 @@ struct AIRecipeAuditView: View {
         }
     }
 
-    private var discussInChatCallout: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right.fill")
-                .font(.subheadline)
-                .foregroundStyle(Color.auditAmber)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Want tailored tweaks you can apply in one click?")
-                    .font(.caption.weight(.semibold))
-                Text("Switch to Baker Chat to ask specific questions and incorporate suggested formula or process changes directly.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Button("Open Baker Chat") {
-                withAnimation(.easeInOut(duration: 0.15)) {
-                    auditVM.activeTab = .chat
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.auditAmber)
-            .controlSize(.small)
-        }
-        .padding(11)
-        .background(Color.auditAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditAmber.opacity(0.30), lineWidth: 1))
-    }
-
     // MARK: - Banners
 
     private var missingKeyBanner: some View {
@@ -505,49 +466,22 @@ struct AIRecipeAuditView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.red.opacity(0.30), lineWidth: 1))
     }
 
-    // MARK: - Pre-Flight Context Readiness Bar
+    // MARK: - Quiet Pre-Flight Temperature Pill
 
     @ViewBuilder
     private var preFlightReadinessBar: some View {
-        let ctx = recipeVM.bakingContext
-        let missing = ctx.missingCriticalFields
-
-        if missing.isEmpty {
+        if !recipeVM.bakingContext.hasCoreTemperatures {
             HStack(spacing: 7) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.auditTeal)
-                Text("High-precision audit ready · Room \(BakingContext.formatTemperatureDisplay(ctx.ambientTempC)) · Retard \(BakingContext.formatTemperatureDisplay(ctx.coldRetardTempC))")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(Color.auditTeal)
+                Image(systemName: "thermometer.medium")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text("Room & fridge °C unset — standard bench temps assumed")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 Spacer()
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(Color.auditTeal.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
-        } else {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: ctx.hasCoreTemperatures ? "info.circle.fill" : "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(ctx.hasCoreTemperatures ? Color.auditAmber : Color.orange)
-                    .padding(.top, 1)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(ctx.hasCoreTemperatures
-                         ? "Optional details missing (\(ctx.envAndGoalsFilledCount)/\(BakingContext.envAndGoalsTotalCount) env & goals set)"
-                         : "Missing key temperatures for accurate fermentation math")
-                        .font(.caption2.weight(.semibold))
-                    Text("Missing: \(missing.joined(separator: ", ")).")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer()
-
                 if !auditVM.isContextExpanded {
-                    Button("Set Now") {
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                    Button("Set") {
+                        withAnimation(.easeInOut(duration: 0.16)) {
                             auditVM.isContextExpanded = true
                         }
                     }
@@ -555,12 +489,9 @@ struct AIRecipeAuditView: View {
                     .controlSize(.mini)
                 }
             }
-            .padding(10)
-            .background((ctx.hasCoreTemperatures ? Color.auditAmber : Color.orange).opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke((ctx.hasCoreTemperatures ? Color.auditAmber : Color.orange).opacity(0.30), lineWidth: 1)
-            )
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -577,7 +508,7 @@ struct AIRecipeAuditView: View {
                 return "Verify Applied Tweaks"
             }
             if isStale {
-                return "Re-run AI Check (Recipe or Env Updated)"
+                return "Re-run Check (Formula Updated)"
             }
             return "Re-run AI Check"
         }()
@@ -625,13 +556,13 @@ struct AIRecipeAuditView: View {
                             return ""
                         }
                         let c = outcome.suppressedRecommendationTitles.count
-                        return " · filtered \(c) ping-pong/micro tweak\(c == 1 ? "" : "s")"
+                        return " · filtered \(c) micro/cyclic tweak\(c == 1 ? "" : "s")"
                     }()
-                    Text("Convergence guard · \(traj.completedRunCount) check\(traj.completedRunCount == 1 ? "" : "s") tracked\(persistedSuffix)\(guardSuffix)")
+                    Text("Convergence guard · #\(traj.completedRunCount)\(persistedSuffix)\(guardSuffix)")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("Reset Baseline") {
+                    Button("Reset") {
                         auditVM.resetAuditBaseline(for: recipeVM)
                     }
                     .buttonStyle(.link)
@@ -658,567 +589,529 @@ struct AIRecipeAuditView: View {
             let auditModel = ModelRoutingPlan.recipeAudit(mode: auditVM.routingMode).model
             switch stageIndex {
             case 0: return "Sending formula to \(auditModel.displayName)…"
-            case 1: return "Auditing math, fermentation & benchmarks…"
-            default: return "Formatting optimization report & baking phases…"
+            case 1: return "Evaluating kinetics, rheology & benchmarks…"
+            default: return "Synthesizing conclusions…"
             }
         }()
 
         let percentText = "\(Int((auditVM.auditProgress * 100).rounded()))%"
         let elapsedText = String(format: "%.1fs", auditVM.auditElapsedSeconds)
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(stageHeadline)
-                        .font(.subheadline.weight(.semibold))
-                    Text("Checking baker's math, fermentation kinetics, thermal mass & benchmarks")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                Text(stageHeadline)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
                 Spacer()
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(percentText)
-                        .font(.caption.weight(.bold).monospacedDigit())
-                        .foregroundStyle(Color.auditAmber)
-                    Text(elapsedText)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.tertiary)
-                }
+                Text("\(percentText) · \(elapsedText)")
+                    .font(.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(Color.auditAmber)
             }
 
             ProgressView(value: auditVM.auditProgress, total: 1.0)
                 .progressViewStyle(.linear)
                 .tint(.auditAmber)
                 .animation(.easeOut(duration: 0.2), value: auditVM.auditProgress)
-
-            HStack(spacing: 12) {
-                progressStagePill(title: "Send", index: 0, activeIndex: stageIndex)
-                progressStagePill(title: "Analyze", index: 1, activeIndex: stageIndex)
-                progressStagePill(title: "Report", index: 2, activeIndex: stageIndex)
-                Spacer()
-            }
         }
-        .padding(14)
+        .padding(12)
         .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditAmber.opacity(0.4), lineWidth: 1))
-    }
-
-    private func progressStagePill(title: String, index: Int, activeIndex: Int) -> some View {
-        let isDone = index < activeIndex
-        let isCurrent = index == activeIndex
-
-        return HStack(spacing: 4) {
-            if isDone {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(Color.auditTeal)
-            } else {
-                Circle()
-                    .fill(isCurrent ? Color.auditAmber : Color.secondary.opacity(0.3))
-                    .frame(width: 6, height: 6)
-            }
-            Text(title)
-                .font(.caption2.weight(isCurrent ? .semibold : .medium))
-                .foregroundStyle(isDone ? Color.auditTeal : (isCurrent ? .primary : .secondary))
-        }
     }
 
     // MARK: - Empty State
 
     private var emptyStateCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("WHAT THE AI CHECK ANALYZES")
-                .font(.caption2.weight(.semibold))
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "checkmark.seal")
+                .font(.subheadline)
+                .foregroundStyle(Color.auditAmber)
+                .padding(.top, 1)
+            Text("Run a check for an authoritative viability call, benchmark flags, dense technical conclusions, and a final modification sign-off.")
+                .font(.caption)
                 .foregroundStyle(.secondary)
-
-            ForEach([
-                ("function", "Baker's Math Verification", "Independently recalculates Total Flour, True/Mix Hydration, PFF %, and Salt %."),
-                ("thermometer.medium", "Fermentation Kinetics & Thermal Mass", "Cross-checks inoculation against temps, bulk time, and loaf scale."),
-                ("chart.bar.doc.horizontal", "Professional Benchmarks", "Compares against Tartine, Hamelman, SFBI & The Perfect Loaf."),
-                ("wand.and.stars", "One-Click Formula Optimizations", "Actionable adjustments you can apply directly into BakerCalc or Baker's Notes.")
-            ], id: \.1) { icon, title, desc in
-                HStack(alignment: .top, spacing: 9) {
-                    Image(systemName: icon)
-                        .font(.caption)
-                        .foregroundStyle(Color.auditAmber)
-                        .frame(width: 16)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                            .font(.caption.weight(.semibold))
-                        Text(desc)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(14)
-        .background(Color.auditCardSurface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.auditCardSurface.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditBorder.opacity(0.5), lineWidth: 1))
     }
 
-    // MARK: - 1. Verdict Card
+    // MARK: - 1. Authoritative Verdict Card
 
     private func verdictCard(report: RecipeAuditReport) -> some View {
         let v = report.verdict
         let ratingColor = color(for: v.viability)
+        let isConverged = report.sortedRecommendations.isEmpty
+        let riskText = v.biggestRisk.trimmingCharacters(in: .whitespacesAndNewlines)
+        let shouldShowRisk = !riskText.isEmpty && riskText.lowercased() != "none" && v.viability != .optimal
 
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
                 Label(v.viability.displayLabel, systemImage: icon(for: v.viability))
                     .font(.caption.weight(.bold))
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 3.5)
                     .background(ratingColor.opacity(0.15), in: Capsule())
                     .foregroundStyle(ratingColor)
 
-                Label(v.mathChecksOut ? "Math Verified" : "Math Issue", systemImage: v.mathChecksOut ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background((v.mathChecksOut ? Color.auditTeal : Color.red).opacity(0.14), in: Capsule())
-                    .foregroundStyle(v.mathChecksOut ? Color.auditTeal : Color.red)
+                if !v.mathChecksOut {
+                    Label("Math Mismatch", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.red.opacity(0.14), in: Capsule())
+                        .foregroundStyle(.red)
+                }
 
                 Spacer()
+
+                if isConverged {
+                    Button {
+                        bakeLogVM.startNewLogFromWorkspace(recipeVM: recipeVM)
+                    } label: {
+                        Label("Log Bake", systemImage: "list.clipboard")
+                            .font(.caption2.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .help("Formula is bench-ready — record actual bench results in Baker's Log")
+                }
             }
 
             Text(v.summary)
-                .font(.callout)
+                .font(.callout.weight(.medium))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
 
-            // Biggest Risk Highlight
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "flame.fill")
-                    .font(.caption)
-                    .foregroundStyle(Color.orange)
-                    .padding(.top, 2)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("KEY RISK / OUTLIER")
-                        .font(.caption2.weight(.bold))
+            if shouldShowRisk {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.orange)
-                    Text(v.biggestRisk)
+                    Text("Watch:")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.orange)
+                    Text(riskText)
                         .font(.caption)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
             }
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-
-            // Math Verification detail
-            VStack(alignment: .leading, spacing: 2) {
-                Text("INDEPENDENT MATH CHECK")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(v.mathVerificationNote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
         }
-        .padding(14)
-        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(ratingColor.opacity(0.4), lineWidth: 1.2))
+        .padding(13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(ratingColor.opacity(0.42), lineWidth: 1.2))
     }
 
-    // MARK: - 2. Benchmark Comparison Table
+    // MARK: - 2. Compact Benchmark Status Strip
 
     private func benchmarksCard(benchmarks: [BenchmarkComparison]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("BENCHMARK COMPARISON")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.secondary)
+        let flagged = benchmarks
+            .filter { $0.status != .onTarget }
+            .sorted { ($0.status == .outlier ? 0 : 1) < ($1.status == .outlier ? 0 : 1) }
+        let onTarget = benchmarks.filter { $0.status == .onTarget }
 
-            HStack(spacing: 6) {
-                Text("Metric")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("Yours")
-                    .frame(width: 82, alignment: .trailing)
-                Text("Benchmark")
-                    .frame(width: 112, alignment: .trailing)
-            }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary)
-
-            Divider()
-
-            ForEach(benchmarks) { row in
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        HStack(spacing: 5) {
+        return VStack(alignment: .leading, spacing: 8) {
+            if !flagged.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(flagged) { row in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Circle()
                                 .fill(color(for: row.status))
                                 .frame(width: 7, height: 7)
+                                .padding(.top, 2)
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                    Text(row.metric)
+                                        .font(.caption.weight(.semibold))
+                                    Text(row.submittedValue)
+                                        .font(.caption.monospacedDigit().weight(.bold))
+                                        .foregroundStyle(color(for: row.status))
+                                    Text("vs \(row.benchmarkRange)")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                    Spacer(minLength: 0)
+                                }
+
+                                let trimmedNote = row.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !trimmedNote.isEmpty {
+                                    Text(trimmedNote)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .help("\(row.metric): \(row.submittedValue) · Target \(row.benchmarkRange) (\(row.referenceSource))")
+                    }
+                }
+            }
+
+            if !flagged.isEmpty && !onTarget.isEmpty {
+                Divider().opacity(0.45)
+            }
+
+            if !onTarget.isEmpty {
+                FlowLayout(spacing: 5) {
+                    ForEach(onTarget) { row in
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 5.5, height: 5.5)
                             Text(row.metric)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(2)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                        Text(row.submittedValue)
-                            .font(.caption.monospacedDigit().weight(.medium))
-                            .frame(width: 82, alignment: .trailing)
-
-                        VStack(alignment: .trailing, spacing: 0) {
-                            Text(row.benchmarkRange)
-                                .font(.caption.monospacedDigit())
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.secondary)
-                            Text(row.referenceSource)
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.tertiary)
+                            Text(row.submittedValue)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(.primary)
                         }
-                        .frame(width: 112, alignment: .trailing)
-                    }
-
-                    if !row.note.isEmpty {
-                        Text(row.note)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 12)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3.5)
+                        .background(Color.secondary.opacity(0.08), in: Capsule())
+                        .help("\(row.metric): \(row.submittedValue) · Target \(row.benchmarkRange) (\(row.referenceSource))")
                     }
                 }
-                .padding(.vertical, 3)
-
-                if row.id != benchmarks.last?.id {
-                    Divider().opacity(0.5)
-                }
             }
-        }
-        .padding(14)
-        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
-    }
-
-    // MARK: - 3. Synchronized Apply, Converged State & Prioritized Recommendations
-
-    private var synchronizedApplyBanner: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                .font(.title3)
-                .foregroundStyle(Color.auditAmber)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Keep Formula & Baker's Notes Synchronized")
-                    .font(.caption.weight(.semibold))
-                Text("Apply recommended formula percentages and updated phased steps together so gram weights stay aligned.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer()
-
-            Button {
-                auditVM.applyAllFormulaPatchesAndRevisedNotes(to: recipeVM)
-            } label: {
-                Label("Apply Formula & Notes", systemImage: "wand.and.stars")
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.auditAmber)
-            .controlSize(.small)
         }
         .padding(11)
-        .background(Color.auditAmber.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditAmber.opacity(0.35), lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditBorder.opacity(0.55), lineWidth: 1))
     }
 
-    private func convergedBenchReadyCard(report: RecipeAuditReport) -> some View {
-        let isOptimal = report.verdict.viability == .optimal
-        let accent: Color = isOptimal ? .green : .auditTeal
+    // MARK: - 3. Dense Conclusions (Pure Diagnosis — No Inline Apply Buttons)
 
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Image(systemName: "checkmark.seal.fill")
-                    .foregroundStyle(accent)
-                    .font(.subheadline)
-                Text("Formula Converged & Bench-Ready")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Text("0 pre-bake tweaks needed")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(accent)
-            }
-
-            Text("Baker's math, flour rheology, and fermentation kinetics sit within healthy style deadbands without conflicting trade-offs. Bake this baseline and record actual bench observations in Baker's Log before making further adjustments.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 8) {
-                Button {
-                    bakeLogVM.startNewLogFromWorkspace(recipeVM: recipeVM)
-                } label: {
-                    Label("Log a Bake in Baker's Log", systemImage: "list.clipboard")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Spacer()
-            }
-        }
-        .padding(13)
-        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(accent.opacity(0.35), lineWidth: 1))
-    }
-
-    private func recommendationsSection(recommendations: [AuditRecommendation]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func conclusionsSection(recommendations: [AuditRecommendation]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("PRIORITIZED OPTIMIZATIONS")
-                    .font(.caption2.weight(.bold))
+                Text("CONCLUSIONS")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.4)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(recommendations.count) suggestion\(recommendations.count == 1 ? "" : "s")")
-                    .font(.caption2)
+                Text("\(recommendations.count)")
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
 
-            ForEach(recommendations) { rec in
-                recommendationCard(rec)
-            }
-        }
-    }
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(Array(recommendations.enumerated()), id: \.element.id) { index, rec in
+                    conclusionRow(rec)
 
-    private func recommendationCard(_ rec: AuditRecommendation) -> some View {
-        let priorityColor = color(for: rec.priority)
-        let isApplied = auditVM.appliedRecommendationIDs.contains(rec.id)
-        let isSameRecipe = !auditVM.isDifferentRecipeSinceAudit(recipeVM: recipeVM)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(rec.priority.displayLabel)
-                    .font(.system(size: 9.5, weight: .bold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(priorityColor.opacity(0.16), in: Capsule())
-                    .foregroundStyle(priorityColor)
-
-                Text(rec.category)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                if isApplied && isSameRecipe {
-                    Label("Applied", systemImage: "checkmark.circle.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.auditTeal.opacity(0.15), in: Capsule())
-                        .foregroundStyle(Color.auditTeal)
-                }
-            }
-
-            Text(rec.title)
-                .font(.subheadline.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("WHY IT MATTERS")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Text(rec.whyItMatters)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("ACTIONABLE ADJUSTMENT")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color.auditTeal)
-                Text(rec.actionableAlternative)
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-
-            if let patch = rec.formulaPatch, patch.hasChanges {
-                Divider()
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("FORMULA UPDATE")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Color.auditAmber)
-                        Text(patch.autoSummary)
-                            .font(.caption.monospacedDigit().weight(.medium))
-                    }
-                    Spacer()
-                    if isApplied && isSameRecipe {
-                        Label("Applied", systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.auditTeal)
-                    } else {
-                        Button {
-                            auditVM.applyRecommendationPatch(
-                                patch,
-                                recommendationID: rec.id,
-                                title: rec.title,
-                                to: recipeVM
-                            )
-                        } label: {
-                            Label("Apply", systemImage: "wand.and.stars")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.auditAmber)
-                        .controlSize(.small)
-                        .disabled(!isSameRecipe)
+                    if index < recommendations.count - 1 {
+                        Divider().opacity(0.45)
                     }
                 }
-            }
-        }
-        .padding(13)
-        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11)
-                .stroke(rec.priority == .high ? priorityColor.opacity(0.35) : Color.auditBorder.opacity(0.6), lineWidth: 1)
-        )
-    }
-
-    // MARK: - 4. Missing Variables & Assumptions
-
-    private func missingVariablesCard(items: [MissingVariableAssumption]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    auditVM.showMissingVariables.toggle()
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: auditVM.showMissingVariables ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 12)
-                    Text("MISSING VARIABLES & ASSUMPTIONS (\(items.count))")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if auditVM.showMissingVariables {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(item.variable)
-                                    .font(.caption.weight(.semibold))
-                                Text("Assumed: \(item.assumedValue)")
-                                    .font(.caption2)
-                                    .foregroundStyle(Color.auditAmber)
-                            }
-                            Text(item.impactIfDifferent)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if item.id != items.last?.id {
-                            Divider().opacity(0.5)
-                        }
-                    }
-                }
-                .padding(.top, 2)
             }
         }
         .padding(12)
-        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
     }
 
-    // MARK: - 5. Revised Baker's Notes
+    private func conclusionRow(_ rec: AuditRecommendation) -> some View {
+        let priorityColor = color(for: rec.priority)
+        let why = rec.whyItMatters.trimmingCharacters(in: .whitespacesAndNewlines)
+        let action = rec.actionableAlternative.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    private func revisedNotesCard(steps: [BakingProcessStep]?, formattedNotes: String) -> some View {
-        let isSameRecipe = !auditVM.isDifferentRecipeSinceAudit(recipeVM: recipeVM)
-        let notesAlreadyActive = isSameRecipe && (
-            auditVM.isRevisedNotesApplied
-                || recipeVM.bakerNotes.trimmingCharacters(in: .whitespacesAndNewlines) == formattedNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
+        return VStack(alignment: .leading, spacing: 3.5) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(shortBadge(for: rec.priority))
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(priorityColor.opacity(0.15), in: Capsule())
+                    .foregroundStyle(priorityColor)
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("REVISED BAKER'S NOTES")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(Color.auditAmber)
+                Text(rec.title)
+                    .font(.caption.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+
+            if !why.isEmpty || !action.isEmpty {
+                Text(denseConclusionDetail(why: why, action: action))
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func denseConclusionDetail(why: String, action: String) -> AttributedString {
+        var result = AttributedString()
+        if !why.isEmpty {
+            var whyPart = AttributedString(why)
+            whyPart.foregroundColor = .secondary
+            result.append(whyPart)
+        }
+        if !why.isEmpty && !action.isEmpty {
+            var sep = AttributedString(" ")
+            sep.foregroundColor = .secondary
+            result.append(sep)
+        }
+        if !action.isEmpty {
+            var actionPart = AttributedString(action)
+            actionPart.foregroundColor = .primary
+            result.append(actionPart)
+        }
+        return result
+    }
+
+    // MARK: - 4. Final Step: Unified Modification Approval Card
+
+    @ViewBuilder
+    private func modificationApprovalCard(items: [AuditApprovalItem]) -> some View {
+        let pendingItems = items.filter { !$0.isApplied }
+        let selectedPendingCount = pendingItems.filter { auditVM.isApprovalItemSelected($0.id) }.count
+
+        if pendingItems.isEmpty {
+            // All proposed modifications have been approved and applied
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.auditTeal)
+                Text(auditVM.lastAppliedDescription ?? "Modifications approved & applied")
+                    .font(.caption.weight(.medium))
+                    .lineLimit(2)
                 Spacer()
-                if notesAlreadyActive {
-                    Label("Active in Baker's Notes", systemImage: "checkmark.circle.fill")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.auditTeal)
-                } else {
+                if auditVM.lastUndoSnapshot != nil {
+                    Button("Undo") {
+                        auditVM.undoLastAppliedChange(on: recipeVM)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
+            .padding(11)
+            .background(Color.auditTeal.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditTeal.opacity(0.35), lineWidth: 1))
+        } else if auditVM.isApprovalDismissed {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("\(pendingItems.count) proposed modification\(pendingItems.count == 1 ? "" : "s") skipped")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Review") {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        auditVM.restoreDismissedModifications()
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(Color.secondary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Label("APPROVE MODIFICATIONS", systemImage: "checklist.checked")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.auditAmber.opacity(0.16), in: Capsule())
+                        .foregroundStyle(Color.auditAmber)
+
+                    Spacer()
+
+                    if auditVM.hasActiveAuditUndoContext {
+                        Button("Undo Last") {
+                            auditVM.undoLastAppliedChange(on: recipeVM)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    } else {
+                        Text("\(selectedPendingCount)/\(pendingItems.count) selected")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(items) { item in
+                        approvalItemRow(item)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    let approveTitle = selectedPendingCount == pendingItems.count && pendingItems.count > 1
+                        ? "Approve All (\(selectedPendingCount))"
+                        : (selectedPendingCount > 0 ? "Approve Selected (\(selectedPendingCount))" : "Approve Selected")
+
                     Button {
-                        auditVM.applyRevisedBakersNotes(formattedNotes, to: recipeVM)
+                        auditVM.approveSelectedModifications(to: recipeVM)
                     } label: {
-                        Label("Use as Baker's Notes", systemImage: "square.and.pencil")
+                        Label(approveTitle, systemImage: "checkmark")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.auditAmber)
+                    .controlSize(.small)
+                    .disabled(selectedPendingCount == 0)
+
+                    Button("Dismiss") {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            auditVM.dismissModifications()
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(!isSameRecipe)
-                    .help("Replaces Baker's Notes on the left so the revised phased process prints on your A5 bench sheet")
+
+                    Spacer()
                 }
             }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.auditAmber.opacity(0.06), in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.auditAmber.opacity(0.45), lineWidth: 1.2))
+        }
+    }
 
-            if let steps, !steps.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                        HStack(alignment: .top, spacing: 8) {
-                            Text("\(index + 1)")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
-                                .foregroundStyle(Color.auditAmber)
-                                .frame(width: 18, height: 18)
-                                .background(Color.auditAmber.opacity(0.14), in: Circle())
-                                .padding(.top, 1)
+    @ViewBuilder
+    private func approvalItemRow(_ item: AuditApprovalItem) -> some View {
+        let isSelected = auditVM.isApprovalItemSelected(item.id)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                if !step.phase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Text(step.phase.uppercased())
-                                        .font(.system(size: 10, weight: .bold))
-                                        .tracking(0.3)
-                                        .foregroundStyle(Color.auditTeal)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Button {
+                    if !item.isApplied {
+                        auditVM.toggleApprovalItem(item.id)
+                    }
+                } label: {
+                    Image(systemName: item.isApplied
+                          ? "checkmark.circle.fill"
+                          : (isSelected ? "checkmark.square.fill" : "square"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(
+                            item.isApplied
+                                ? Color.auditTeal
+                                : (isSelected ? Color.auditAmber : Color.secondary.opacity(0.6))
+                        )
+                        .padding(.top, 1)
+                }
+                .buttonStyle(.plain)
+                .disabled(item.isApplied)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(item.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(item.isApplied ? .secondary : .primary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 4)
+
+                        if case .process = item.kind {
+                            Button(auditVM.isApprovalNotesPreviewExpanded ? "Hide steps" : "Preview steps") {
+                                withAnimation(.easeInOut(duration: 0.15)) {
+                                    auditVM.isApprovalNotesPreviewExpanded.toggle()
                                 }
-                                Text(step.instruction)
-                                    .font(.caption)
-                                    .lineSpacing(1.5)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .textSelection(.enabled)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .buttonStyle(.link)
+                            .font(.caption2)
                         }
+                    }
 
-                        if index < steps.count - 1 {
-                            Divider().opacity(0.45)
+                    ForEach(item.diffs) { diff in
+                        HStack(spacing: 5) {
+                            Text(diff.label)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 6)
+                            if let before = diff.before, !before.isEmpty, before != diff.after {
+                                Text(before)
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                                    .strikethrough()
+                                Image(systemName: "arrow.right")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Color.auditAmber)
+                            }
+                            Text(diff.after)
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(item.isApplied ? .secondary : .primary)
                         }
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
-            } else {
-                Text(formattedNotes)
-                    .font(.caption)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                if !item.isApplied {
+                    auditVM.toggleApprovalItem(item.id)
+                }
+            }
+
+            if case .process(let formattedNotes, let steps) = item.kind,
+               auditVM.isApprovalNotesPreviewExpanded {
+                notesPreviewBox(steps: steps, formattedNotes: formattedNotes)
+                    .padding(.leading, 21)
             }
         }
-        .padding(13)
-        .background(Color.auditCardSurface, in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.auditAmber.opacity(0.3), lineWidth: 1))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(
+                    item.isApplied
+                        ? Color.auditTeal.opacity(0.35)
+                        : (isSelected ? Color.auditAmber.opacity(0.35) : Color.auditBorder.opacity(0.5)),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func notesPreviewBox(steps: [BakingProcessStep]?, formattedNotes: String) -> some View {
+        if let steps, !steps.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text("\(index + 1).")
+                            .font(.caption2.monospacedDigit().weight(.bold))
+                            .foregroundStyle(Color.auditAmber)
+                            .frame(width: 16, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            if !step.phase.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(step.phase.uppercased())
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(Color.auditTeal)
+                            }
+                            Text(step.instruction)
+                                .font(.caption2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if index < steps.count - 1 {
+                        Divider().opacity(0.4)
+                    }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        } else {
+            Text(formattedNotes)
+                .font(.caption2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+        }
     }
 
     // MARK: - Metadata Footer & Thinking Summary
@@ -1311,15 +1204,13 @@ struct AIRecipeAuditView: View {
     // MARK: - Stateful Follow-Up Questions
 
     private var followUpSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Label("ASK A FOLLOW-UP", systemImage: "bubble.left.and.bubble.right")
-                    .font(.caption2.weight(.bold))
+                Label("FOLLOW-UP", systemImage: "bubble.left.and.bubble.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.3)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("Stateful context")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
             }
 
             if auditVM.followUpMessages.isEmpty {
@@ -1332,7 +1223,7 @@ struct AIRecipeAuditView: View {
                             .buttonStyle(.plain)
                             .font(.caption2)
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 4.5)
                             .background(Color.secondary.opacity(0.11), in: Capsule())
                             .foregroundStyle(.primary)
                             .disabled(auditVM.isSendingFollowUp)
@@ -1368,7 +1259,7 @@ struct AIRecipeAuditView: View {
                             .textSelection(.enabled)
                     }
                 }
-                .padding(10)
+                .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     msg.role == .user ? Color.secondary.opacity(0.08) : Color.auditCardSurface,
@@ -1390,23 +1281,23 @@ struct AIRecipeAuditView: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(
-                    "Ask a follow-up…",
+                    "Ask a concise follow-up…",
                     text: $auditVM.followUpInput,
                     axis: .vertical
                 )
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(.system(size: 13.5))
                 .lineLimit(1...4)
                 .focused($isFollowUpFocused)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .frame(minHeight: 38)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .frame(minHeight: 34)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 9)
                         .stroke(
-                            isFollowUpFocused ? Color.auditAmber : Color.primary.opacity(0.28),
-                            lineWidth: isFollowUpFocused ? 2.5 : 2
+                            isFollowUpFocused ? Color.auditAmber : Color.primary.opacity(0.24),
+                            lineWidth: isFollowUpFocused ? 2 : 1.5
                         )
                 )
                 .onSubmit {
@@ -1418,34 +1309,34 @@ struct AIRecipeAuditView: View {
                     Button {
                         auditVM.cancelFollowUp()
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Image(systemName: "stop.fill")
-                                .font(.system(size: 11, weight: .bold))
+                                .font(.system(size: 10, weight: .bold))
                             Text("Stop")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .frame(minWidth: 78, minHeight: 38)
-                        .background(Color.red, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 68, minHeight: 34)
+                        .background(Color.red, in: RoundedRectangle(cornerRadius: 9))
                     }
                     .buttonStyle(.plain)
                 } else {
                     Button {
                         auditVM.sendFollowUp()
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 4) {
                             Text("Send")
-                                .font(.system(size: 13.5, weight: .semibold))
+                                .font(.system(size: 12.5, weight: .semibold))
                             Image(systemName: "arrow.up")
-                                .font(.system(size: 12, weight: .bold))
+                                .font(.system(size: 11, weight: .bold))
                         }
                         .foregroundStyle(isFollowUpEmpty ? Color.secondary : Color.white)
-                        .padding(.horizontal, 14)
-                        .frame(minWidth: 78, minHeight: 38)
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: 68, minHeight: 34)
                         .background(
                             isFollowUpEmpty ? Color.secondary.opacity(0.18) : Color.auditAmber,
-                            in: RoundedRectangle(cornerRadius: 10)
+                            in: RoundedRectangle(cornerRadius: 9)
                         )
                     }
                     .buttonStyle(.plain)
@@ -1454,9 +1345,9 @@ struct AIRecipeAuditView: View {
             }
             .animation(.easeInOut(duration: 0.14), value: isFollowUpFocused)
         }
-        .padding(13)
-        .background(Color.auditCardSurface.opacity(0.6), in: RoundedRectangle(cornerRadius: 11))
-        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.auditBorder.opacity(0.6), lineWidth: 1))
+        .padding(11)
+        .background(Color.auditCardSurface.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.auditBorder.opacity(0.55), lineWidth: 1))
     }
 
     // MARK: - Style Helpers
@@ -1492,6 +1383,14 @@ struct AIRecipeAuditView: View {
         case .high: return .red
         case .medium: return .auditAmber
         case .low: return .auditTeal
+        }
+    }
+
+    private func shortBadge(for priority: RecommendationPriority) -> String {
+        switch priority {
+        case .high: return "HIGH"
+        case .medium: return "MED"
+        case .low: return "TUNE"
         }
     }
 }

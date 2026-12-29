@@ -1656,7 +1656,7 @@ public enum AuditConvergenceFilter {
                 promotedToOptimal = true
                 let summary: String
                 if !suppressedTitles.isEmpty {
-                    summary = "Baker's math, flour rheology, and fermentation kinetics are balanced within optimal style benchmarks following your applied adjustments. No further pre-bake formula changes needed."
+                    summary = "Formula, flour rheology, and fermentation kinetics are dialed in within style benchmarks. Ready for the bench."
                 } else {
                     summary = resolvedVerdict.summary
                 }

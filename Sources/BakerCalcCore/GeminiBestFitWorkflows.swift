@@ -318,11 +318,11 @@ extension GeminiInteractionsClient {
                         let keepStepsForSync = auditTrajectory?.hasFormulaPatchWithoutNotesSync == true
                         let hadStepsBefore = (report.revisedBakingSteps != nil || report.revisedBakersNotes != nil)
                         let convergedVerdict = AuditVerdict(
-                            summary: "Baker's math, flour rheology, and fermentation kinetics are well balanced following your applied adjustments. Ready for the bench with no further pre-bake changes needed.",
+                            summary: "Formula, flour rheology, and fermentation kinetics are locked in. Ready for the bench.",
                             viability: .optimal,
                             mathChecksOut: true,
                             mathVerificationNote: report.verdict.mathVerificationNote,
-                            biggestRisk: report.verdict.biggestRisk
+                            biggestRisk: ""
                         )
                         report = RecipeAuditReport(
                             verdict: convergedVerdict,
@@ -352,7 +352,7 @@ extension GeminiInteractionsClient {
                         if let answered = decisionResp.noul("answered_specific_questions"),
                            let p = answered.noul, p < 0.35, answered.confidence >= 0.70 {
                             needVerdictPatch = true
-                            gaps.append("Update `verdict_summary` (2-3 sentences) to directly answer: \"\(specificQ)\".")
+                            gaps.append("Update `verdict_summary` (1-2 decisive sentences, <=30 words) to directly answer: \"\(specificQ)\".")
                         }
 
                         // Stage 3: Stateless Targeted Patch Refinement (only regenerates flagged field(s))

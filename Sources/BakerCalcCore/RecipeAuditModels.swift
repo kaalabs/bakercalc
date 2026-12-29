@@ -483,8 +483,8 @@ public struct AuditVerdict: Codable, Equatable, Sendable {
         summary: String,
         viability: ViabilityRating,
         mathChecksOut: Bool,
-        mathVerificationNote: String,
-        biggestRisk: String
+        mathVerificationNote: String = "",
+        biggestRisk: String = ""
     ) {
         self.summary = summary
         self.viability = viability
@@ -499,6 +499,15 @@ public struct AuditVerdict: Codable, Equatable, Sendable {
         case mathChecksOut = "math_checks_out"
         case mathVerificationNote = "math_verification_note"
         case biggestRisk = "biggest_risk"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.summary = try c.decode(String.self, forKey: .summary)
+        self.viability = try c.decode(ViabilityRating.self, forKey: .viability)
+        self.mathChecksOut = try c.decode(Bool.self, forKey: .mathChecksOut)
+        self.mathVerificationNote = try c.decodeIfPresent(String.self, forKey: .mathVerificationNote) ?? ""
+        self.biggestRisk = try c.decodeIfPresent(String.self, forKey: .biggestRisk) ?? ""
     }
 }
 
@@ -532,7 +541,7 @@ public struct BenchmarkComparison: Codable, Equatable, Identifiable, Sendable {
         benchmarkRange: String,
         referenceSource: String,
         status: BenchmarkStatus,
-        note: String
+        note: String = ""
     ) {
         self.metric = metric
         self.submittedValue = submittedValue
@@ -549,6 +558,16 @@ public struct BenchmarkComparison: Codable, Equatable, Identifiable, Sendable {
         case referenceSource = "reference_source"
         case status
         case note
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.metric = try c.decode(String.self, forKey: .metric)
+        self.submittedValue = try c.decode(String.self, forKey: .submittedValue)
+        self.benchmarkRange = try c.decode(String.self, forKey: .benchmarkRange)
+        self.referenceSource = try c.decode(String.self, forKey: .referenceSource)
+        self.status = try c.decode(BenchmarkStatus.self, forKey: .status)
+        self.note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
     }
 }
 
@@ -636,6 +655,166 @@ public struct FormulaPatch: Codable, Equatable, Sendable {
         if let e = eggPercent { parts.append("Eggs \(WeightRoundingMode.formatPercent(e))") }
         if let d = dairyPercent { parts.append("Dairy \(WeightRoundingMode.formatPercent(d))") }
         return parts.joined(separator: " · ")
+    }
+
+    /// Computes exact `before → after` percentage and recalculated gram diffs against `currentInput` / `currentSolved`.
+    public func diffItems(
+        currentInput: RecipeInput,
+        currentSolved: SolvedRecipe
+    ) -> [ChangeDiffItem] {
+        guard hasChanges else { return [] }
+        let simulatedInput = applying(to: currentInput)
+        let simulatedSolved = BakerMathSolver.solve(simulatedInput)
+
+        func fmtPctGrams(_ pct: Double?, _ grams: Double?, micro: Bool = false) -> String? {
+            guard let pct else { return nil }
+            let pText = WeightRoundingMode.formatPercent(pct, isMicroIngredient: micro)
+            if let grams {
+                let gText = WeightRoundingMode.bakeryPrecision.formatGrams(grams, isMicroIngredient: micro)
+                return "\(pText) (\(gText))"
+            }
+            return pText
+        }
+
+        var items: [ChangeDiffItem] = []
+
+        if let water = waterPercent {
+            let curPct = currentSolved.trueHydrationPercent?.value ?? currentInput.waterPercent
+            if curPct == nil || abs((curPct ?? 0) - water) > 0.04 {
+                items.append(ChangeDiffItem(
+                    id: "patch-water",
+                    label: "Hydration",
+                    before: fmtPctGrams(curPct, currentSolved.totalWater?.value),
+                    after: fmtPctGrams(water, simulatedSolved.totalWater?.value) ?? WeightRoundingMode.formatPercent(water),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let pt = prefermentType, pt != currentInput.prefermentType {
+            items.append(ChangeDiffItem(
+                id: "patch-preferment-type",
+                label: "Preferment",
+                before: currentInput.prefermentType.shortName,
+                after: pt.shortName,
+                category: .formula
+            ))
+        }
+
+        if let levain = levainPercent {
+            let curPct = currentInput.prefermentType == .straightDough
+                ? 0.0
+                : (currentSolved.levainPercent?.value ?? currentInput.levainPercent ?? 0.0)
+            if abs(curPct - levain) > 0.04 {
+                let curGrams: Double? = currentInput.prefermentType == .straightDough
+                    ? (currentSolved.totalFlour != nil ? 0.0 : nil)
+                    : currentSolved.levainBreakdown?.totalGrams
+                let newGrams: Double? = levain <= 0.0001
+                    ? (simulatedSolved.totalFlour != nil ? 0.0 : nil)
+                    : simulatedSolved.levainBreakdown?.totalGrams
+                let prefLabel = (prefermentType ?? currentInput.prefermentType) == .straightDough
+                    ? "Preferment"
+                    : (prefermentType ?? currentInput.prefermentType).shortName
+                items.append(ChangeDiffItem(
+                    id: "patch-levain",
+                    label: prefLabel,
+                    before: fmtPctGrams(curPct, curGrams),
+                    after: fmtPctGrams(levain, newGrams) ?? WeightRoundingMode.formatPercent(levain),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let lh = levainHydration, abs(currentInput.levainHydration - lh) > 0.04 {
+            items.append(ChangeDiffItem(
+                id: "patch-levain-hydration",
+                label: "Pref. Hydr.",
+                before: WeightRoundingMode.formatPercent(currentInput.levainHydration),
+                after: WeightRoundingMode.formatPercent(lh),
+                category: .formula
+            ))
+        }
+
+        if let salt = saltPercent {
+            let curPct = currentSolved.saltPercent?.value ?? currentInput.saltPercent ?? 0.0
+            if abs(curPct - salt) > 0.005 {
+                items.append(ChangeDiffItem(
+                    id: "patch-salt",
+                    label: "Salt",
+                    before: fmtPctGrams(curPct, currentSolved.saltGrams?.value, micro: true),
+                    after: fmtPctGrams(salt, simulatedSolved.saltGrams?.value, micro: true) ?? WeightRoundingMode.formatPercent(salt, isMicroIngredient: true),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let yeast = yeastPercent {
+            let curPct = currentSolved.yeastPercent?.value ?? currentInput.yeastPercent ?? 0.0
+            if abs(curPct - yeast) > 0.004 {
+                items.append(ChangeDiffItem(
+                    id: "patch-yeast",
+                    label: "Yeast (\(currentInput.yeastType.shortName))",
+                    before: fmtPctGrams(curPct, currentSolved.yeastGrams?.value, micro: true),
+                    after: fmtPctGrams(yeast, simulatedSolved.yeastGrams?.value, micro: true) ?? WeightRoundingMode.formatPercent(yeast, isMicroIngredient: true),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let fat = fatPercent {
+            let curPct = currentSolved.fatPercent?.value ?? currentInput.fatPercent ?? 0.0
+            if abs(curPct - fat) > 0.04 {
+                items.append(ChangeDiffItem(
+                    id: "patch-fat",
+                    label: currentInput.fatKind.shortName,
+                    before: fmtPctGrams(curPct, currentSolved.fatGrams?.value),
+                    after: fmtPctGrams(fat, simulatedSolved.fatGrams?.value) ?? WeightRoundingMode.formatPercent(fat),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let sweet = sweetenerPercent {
+            let curPct = currentSolved.sweetenerPercent?.value ?? currentInput.sweetenerPercent ?? 0.0
+            let isMicro = currentInput.sweetenerKind.isMicroIngredient
+            if abs(curPct - sweet) > (isMicro ? 0.005 : 0.04) {
+                items.append(ChangeDiffItem(
+                    id: "patch-sweetener",
+                    label: currentInput.sweetenerKind.shortName,
+                    before: fmtPctGrams(curPct, currentSolved.sweetenerGrams?.value, micro: isMicro),
+                    after: fmtPctGrams(sweet, simulatedSolved.sweetenerGrams?.value, micro: isMicro) ?? WeightRoundingMode.formatPercent(sweet, isMicroIngredient: isMicro),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let eggs = eggPercent {
+            let curPct = currentSolved.eggPercent?.value ?? currentInput.eggPercent ?? 0.0
+            if abs(curPct - eggs) > 0.04 {
+                items.append(ChangeDiffItem(
+                    id: "patch-eggs",
+                    label: currentInput.eggKind.shortName,
+                    before: fmtPctGrams(curPct, currentSolved.eggGrams?.value),
+                    after: fmtPctGrams(eggs, simulatedSolved.eggGrams?.value) ?? WeightRoundingMode.formatPercent(eggs),
+                    category: .formula
+                ))
+            }
+        }
+
+        if let dairy = dairyPercent {
+            let curPct = currentSolved.dairyPercent?.value ?? currentInput.dairyPercent ?? 0.0
+            if abs(curPct - dairy) > 0.04 {
+                items.append(ChangeDiffItem(
+                    id: "patch-dairy",
+                    label: currentInput.dairyKind.shortName,
+                    before: fmtPctGrams(curPct, currentSolved.dairyGrams?.value),
+                    after: fmtPctGrams(dairy, simulatedSolved.dairyGrams?.value) ?? WeightRoundingMode.formatPercent(dairy),
+                    category: .formula
+                ))
+            }
+        }
+
+        return items
     }
 
     enum CodingKeys: String, CodingKey {
@@ -854,7 +1033,7 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
         verdict: AuditVerdict,
         benchmarks: [BenchmarkComparison],
         recommendations: [AuditRecommendation],
-        missingVariables: [MissingVariableAssumption],
+        missingVariables: [MissingVariableAssumption] = [],
         revisedBakingSteps: [BakingProcessStep]? = nil,
         revisedBakersNotes: String? = nil
     ) {
@@ -880,7 +1059,7 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
         self.verdict = try container.decode(AuditVerdict.self, forKey: .verdict)
         self.benchmarks = try container.decode([BenchmarkComparison].self, forKey: .benchmarks)
         self.recommendations = try container.decode([AuditRecommendation].self, forKey: .recommendations)
-        self.missingVariables = try container.decode([MissingVariableAssumption].self, forKey: .missingVariables)
+        self.missingVariables = try container.decodeIfPresent([MissingVariableAssumption].self, forKey: .missingVariables) ?? []
         self.revisedBakingSteps = try container.decodeIfPresent([BakingProcessStep].self, forKey: .revisedBakingSteps)
         self.revisedBakersNotes = try container.decodeIfPresent(String.self, forKey: .revisedBakersNotes)
     }
@@ -913,55 +1092,50 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
         return nil
     }
 
-    /// Exports the structured report to clean, shareable Markdown matching the baker's template.
+    /// Exports the structured report to concise, shareable Markdown.
     public func toMarkdown(recipeName: String) -> String {
         var lines: [String] = []
-        lines.append("# AI Recipe Audit: \(recipeName.isEmpty ? "Untitled Formula" : recipeName)")
+        lines.append("# AI Recipe Check: \(recipeName.isEmpty ? "Untitled Formula" : recipeName)")
         lines.append("")
-        lines.append("## 1. Verdict (\(verdict.viability.displayLabel))")
+        lines.append("## Verdict — \(verdict.viability.displayLabel)")
         lines.append(verdict.summary)
-        lines.append("")
-        lines.append("- **Baker's Math:** \(verdict.mathChecksOut ? "Verified" : "Discrepancy Flagged") — \(verdict.mathVerificationNote)")
-        lines.append("- **Biggest Risk / Outlier:** \(verdict.biggestRisk)")
+        let trimmedRisk = verdict.biggestRisk.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedMathNote = verdict.mathVerificationNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !verdict.mathChecksOut {
+            let suffix = trimmedMathNote.isEmpty ? "" : " — \(trimmedMathNote)"
+            lines.append("- **Math Discrepancy:** Flagged\(suffix)")
+        }
+        if !trimmedRisk.isEmpty && trimmedRisk.lowercased() != "none" {
+            lines.append("- **Watch:** \(trimmedRisk)")
+        }
         lines.append("")
 
         if !benchmarks.isEmpty {
-            lines.append("## 2. Benchmark Comparison")
-            lines.append("| Metric | Your Recipe | Professional Benchmark | Reference | Status |")
+            lines.append("## Benchmarks")
+            lines.append("| Metric | Yours | Target | Status | Note |")
             lines.append("| :--- | :--- | :--- | :--- | :--- |")
             for row in benchmarks {
-                lines.append("| \(row.metric) | \(row.submittedValue) | \(row.benchmarkRange) | \(row.referenceSource) | \(row.status.displayLabel) |")
+                let noteCell = row.status == .onTarget ? "—" : (row.note.isEmpty ? "—" : row.note)
+                lines.append("| \(row.metric) | \(row.submittedValue) | \(row.benchmarkRange) (\(row.referenceSource)) | \(row.status.displayLabel) | \(noteCell) |")
             }
             lines.append("")
         }
 
         if !recommendations.isEmpty {
-            lines.append("## 3. Prioritized Recommendations")
-            for (idx, rec) in sortedRecommendations.enumerated() {
-                lines.append("### \(idx + 1). [\(rec.priority.displayLabel)] \(rec.title) (\(rec.category))")
-                lines.append("- **Why it matters:** \(rec.whyItMatters)")
-                lines.append("- **Actionable adjustment:** \(rec.actionableAlternative)")
-                if let patch = rec.formulaPatch, patch.hasChanges {
-                    lines.append("- **Suggested formula update:** \(patch.autoSummary)")
-                }
-                lines.append("")
-            }
-        }
-
-        if !missingVariables.isEmpty {
-            lines.append("## 4. Missing Variables & Assumptions")
-            for item in missingVariables {
-                lines.append("- **\(item.variable)** (Assumed: \(item.assumedValue)): \(item.impactIfDifferent)")
+            lines.append("## Conclusions")
+            for rec in sortedRecommendations {
+                let patchTag = rec.formulaPatch.flatMap { $0.hasChanges ? " · `\($0.autoSummary)`" : nil } ?? ""
+                lines.append("- **[\(rec.priority.displayLabel)] \(rec.title)**\(patchTag) — \(rec.whyItMatters) \(rec.actionableAlternative)")
             }
             lines.append("")
         }
 
         if let steps = effectiveBakingSteps {
-            lines.append("## 5. Revised Baker's Notes")
+            lines.append("## Revised Baker's Notes")
             lines.append(BakingProcessStep.formatAsMarkdown(steps))
             lines.append("")
         } else if let notes = revisedBakersNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
-            lines.append("## 5. Revised Baker's Notes")
+            lines.append("## Revised Baker's Notes")
             lines.append(notes)
             lines.append("")
         }
@@ -990,7 +1164,7 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
         return lines.joined(separator: "\n")
     }
 
-    /// JSON Schema for Gemini Interactions API `response_format` structured output (token-trimmed).
+    /// JSON Schema for Gemini Interactions API `response_format` structured output (ultra-dense, zero-bloat).
     public static var jsonSchema: [String: Any] {
         [
             "type": "object",
@@ -1000,27 +1174,23 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                     "properties": [
                         "summary": [
                             "type": "string",
-                            "description": "2-3 sentence assessment: math validity, overall viability, single biggest risk."
+                            "description": "1-2 decisive, authoritative sentences (<=30 words). Deliver the bottom-line diagnosis with zero hedging or arithmetic echo."
                         ],
                         "viability": [
                             "type": "string",
                             "enum": ["optimal", "viable_with_tweaks", "needs_adjustment", "high_risk"]
                         ],
                         "math_checks_out": ["type": "boolean"],
-                        "math_verification_note": [
-                            "type": "string",
-                            "description": "Concise 1-line check of Total Flour, Total Water, True Hydration %, PFF %, Salt %."
-                        ],
                         "biggest_risk": [
                             "type": "string",
-                            "description": "Single main bench execution watch-out or technical risk (1 sentence; when optimal, note a practical bench cue rather than inventing a formula flaw)."
+                            "description": "Primary technical failure mode or bench cue in <=14 words; empty string \"\" when optimal with no risk."
                         ]
                     ],
-                    "required": ["summary", "viability", "math_checks_out", "math_verification_note", "biggest_risk"]
+                    "required": ["summary", "viability", "math_checks_out", "biggest_risk"]
                 ],
                 "benchmarks": [
                     "type": "array",
-                    "description": "5-6 benchmark rows (Hydration, Levain/PFF or Yeast, Salt, Batch Scale, Bulk, Cold Retard).",
+                    "description": "5-6 benchmark rows (Hydration, Preferment/PFF or Yeast, Salt, Batch Scale, Bulk, Cold Retard).",
                     "items": [
                         "type": "object",
                         "properties": [
@@ -1029,22 +1199,34 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                             "benchmark_range": ["type": "string"],
                             "reference_source": ["type": "string"],
                             "status": ["type": "string", "enum": ["on_target", "caution", "outlier"]],
-                            "note": ["type": "string", "description": "Brief comparison note (<=15 words)."]
+                            "note": [
+                                "type": "string",
+                                "description": "Empty string \"\" when status is on_target. Max 8-word diagnostic tag ONLY when status is caution or outlier."
+                            ]
                         ],
                         "required": ["metric", "submitted_value", "benchmark_range", "reference_source", "status", "note"]
                     ]
                 ],
                 "recommendations": [
                     "type": "array",
-                    "description": "0-5 prioritized recommendations ordered highest impact first. Return [] when the formula and process are already optimal/converged within style & flour deadbands — NEVER invent marginal or stylistic tweaks to fill a list.",
+                    "description": "0-4 dense conclusions ordered highest impact first. Return [] when optimal or converged within style & flour deadbands — NEVER invent marginal or stylistic tweaks.",
                     "items": [
                         "type": "object",
                         "properties": [
                             "priority": ["type": "string", "enum": ["high", "medium", "low"]],
                             "category": ["type": "string"],
-                            "title": ["type": "string"],
-                            "why_it_matters": ["type": "string", "description": "1-2 sentences of dough physics / fermentation science."],
-                            "actionable_alternative": ["type": "string", "description": "1-2 concrete sentences with exact metric weights (g), °C, and % rise targets."],
+                            "title": [
+                                "type": "string",
+                                "description": "Direct imperative conclusion with target metric in <=8 words (e.g. 'Drop hydration to 71% (710 g)')."
+                            ],
+                            "why_it_matters": [
+                                "type": "string",
+                                "description": "Single causal dough-physics or fermentation-kinetics clause in <=15 words. Zero preamble or hedging."
+                            ],
+                            "actionable_alternative": [
+                                "type": "string",
+                                "description": "Single concrete directive in <=18 words with exact metric weights (g), °C, durations, and % rise targets."
+                            ],
                             "formula_patch": [
                                 "type": ["object", "null"],
                                 "description": "Only when changing BakerCalc formula percentages; include ONLY changed keys. Null otherwise.",
@@ -1066,22 +1248,9 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                         "required": ["priority", "category", "title", "why_it_matters", "actionable_alternative", "formula_patch"]
                     ]
                 ],
-                "missing_variables": [
-                    "type": "array",
-                    "description": "Critical absent variables only (omit if already provided).",
-                    "items": [
-                        "type": "object",
-                        "properties": [
-                            "variable": ["type": "string"],
-                            "assumed_value": ["type": "string"],
-                            "impact_if_different": ["type": "string"]
-                        ],
-                        "required": ["variable", "assumed_value", "impact_if_different"]
-                    ]
-                ],
                 "revised_baking_steps": [
                     "type": ["array", "null"],
-                    "description": "4-7 concise formal baking phases for an A5 bench sheet when substantive process updates are needed, or null if current Baker's Notes are already aligned.",
+                    "description": "4-7 concise formal baking phases (1 crisp bench-sheet sentence each) ONLY when substantive process updates are needed, or null if current Baker's Notes already align.",
                     "items": [
                         "type": "object",
                         "properties": [
@@ -1091,14 +1260,14 @@ public struct RecipeAuditReport: Codable, Equatable, Sendable {
                             ],
                             "instruction": [
                                 "type": "string",
-                                "description": "1-2 concrete sentences with metric weights (g), °C, % volume-rise targets, and timing."
+                                "description": "1 crisp bench-ready sentence with metric weights (g), °C, % volume-rise targets, and timing."
                             ]
                         ],
                         "required": ["phase", "instruction"]
                     ]
                 ]
             ],
-            "required": ["verdict", "benchmarks", "recommendations", "missing_variables", "revised_baking_steps"]
+            "required": ["verdict", "benchmarks", "recommendations", "revised_baking_steps"]
         ]
     }
 }
@@ -1146,7 +1315,7 @@ public struct RecipeAuditRefinementPatch: Codable, Equatable, Sendable {
         if includeVerdictSummary {
             props["verdict_summary"] = [
                 "type": "string",
-                "description": "Updated 2-3 sentence verdict directly answering the baker's specific questions."
+                "description": "Updated 1-2 decisive, authoritative sentences (<=30 words) directly answering the baker's specific questions."
             ]
             required.append("verdict_summary")
         }

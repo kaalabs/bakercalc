@@ -621,17 +621,17 @@ struct RecipeAuditConvergenceTests {
         #expect(afterResetStore.trajectory(for: "saved:recipe-42") == nil)
     }
 
-    @Test("Prompt Builder Injects 0-5 Schema, Style Deadbands, Persistent Memory, and Latest Bake Log Anchor")
+    @Test("Prompt Builder Injects 0-4 Dense Conclusions Schema, Style Deadbands, Persistent Memory, and Latest Bake Log Anchor")
     func promptBuilderInjectsMemoryAndBakeLogAnchors() throws {
         let schema = RecipeAuditReport.jsonSchema
         let props = try #require(schema["properties"] as? [String: Any])
         let recSchema = try #require(props["recommendations"] as? [String: Any])
         let recDesc = try #require(recSchema["description"] as? String)
-        #expect(recDesc.contains("0-5"))
+        #expect(recDesc.contains("0-4"))
 
         let sys = RecipeAuditPromptBuilder.buildSystemInstruction(for: .sourdoughPizza)
         #expect(sys.contains("Satisficing Deadbands & Pareto Neutrality"))
-        #expect(sys.contains("0–5"))
+        #expect(sys.contains("0–4"))
         #expect(sys.contains("Healthy Style Envelope"))
 
         let tempMemURL = FileManager.default.temporaryDirectory

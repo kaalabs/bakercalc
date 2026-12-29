@@ -62,7 +62,7 @@ struct RecipeAuditTests {
         #expect(prompt.contains("Is 0.2% instant yeast too much with 20% levain?"))
     }
 
-    @Test("System Instruction Includes Five Analytical Dimensions and BakerCalc Rules")
+    @Test("System Instruction Enforces Five Dimensions, Authoritative Tone, and Radical Density Rules")
     func systemInstructionContainsCoreFramework() {
         let instruction = RecipeAuditPromptBuilder.buildSystemInstruction()
         #expect(instruction.contains("Baker’s Math Verification"))
@@ -73,7 +73,12 @@ struct RecipeAuditTests {
         #expect(instruction.contains("formula_patch"))
         #expect(instruction.contains("revised_baking_steps"))
         #expect(instruction.contains("formal baking phases"))
+        #expect(instruction.contains("<=30 words"))
+        #expect(instruction.contains("Silent Bench Defaults"))
+        #expect(instruction.contains("NEVER hedge"))
         #expect(RecipeAuditPromptBuilder.followUpSystemInstruction.contains("formal baking phases"))
+        #expect(RecipeAuditPromptBuilder.followUpSystemInstruction.contains("<=75 words"))
+        #expect(RecipeAuditPromptBuilder.followUpSystemInstruction.contains("Never hedge"))
     }
 
     // MARK: - 2. Interactions API Request Payload & Schema
@@ -243,12 +248,12 @@ struct RecipeAuditTests {
         #expect(sorted.first?.formulaPatch?.autoSummary == "Hydration 72%")
 
         let markdown = report.toMarkdown(recipeName: "Country Sourdough")
-        #expect(markdown.contains("# AI Recipe Audit: Country Sourdough"))
-        #expect(markdown.contains("## 1. Verdict (Viable with Tweaks)"))
-        #expect(markdown.contains("## 2. Benchmark Comparison"))
-        #expect(markdown.contains("## 3. Prioritized Recommendations"))
-        #expect(markdown.contains("## 4. Missing Variables & Assumptions"))
-        #expect(markdown.contains("## 5. Revised Baker's Notes"))
+        #expect(markdown.contains("# AI Recipe Check: Country Sourdough"))
+        #expect(markdown.contains("## Verdict — Viable with Tweaks"))
+        #expect(markdown.contains("## Benchmarks"))
+        #expect(markdown.contains("## Conclusions"))
+        #expect(markdown.contains("## Revised Baker's Notes"))
+        #expect(!markdown.contains("Missing Variables"))
     }
 
     @Test("Structured revised_baking_steps Formats Clean Formal Baking Phases and Round-Trips")
@@ -319,12 +324,20 @@ struct RecipeAuditTests {
         #expect(BakingProcessStep.parse(from: prose) == nil)
     }
 
-    @Test("JSON Schema Requires Structured revised_baking_steps Phases")
+    @Test("JSON Schema Omits Pruned Verbose Fields and Requires Structured revised_baking_steps")
     func jsonSchemaRequiresStructuredBakingSteps() throws {
         let schema = RecipeAuditReport.jsonSchema
         let props = try #require(schema["properties"] as? [String: Any])
         let required = try #require(schema["required"] as? [String])
         #expect(required.contains("revised_baking_steps"))
+        #expect(!required.contains("missing_variables"))
+        #expect(props["missing_variables"] == nil)
+
+        let verdictSchema = try #require(props["verdict"] as? [String: Any])
+        let verdictProps = try #require(verdictSchema["properties"] as? [String: Any])
+        let verdictRequired = try #require(verdictSchema["required"] as? [String])
+        #expect(verdictProps["math_verification_note"] == nil)
+        #expect(!verdictRequired.contains("math_verification_note"))
 
         let stepsSchema = try #require(props["revised_baking_steps"] as? [String: Any])
         let items = try #require(stepsSchema["items"] as? [String: Any])
@@ -334,6 +347,74 @@ struct RecipeAuditTests {
         #expect(itemProps["instruction"] != nil)
         #expect(itemRequired.contains("phase"))
         #expect(itemRequired.contains("instruction"))
+    }
+
+    @Test("Minimal Ultra-Dense JSON Decodes Without math_verification_note or missing_variables and Computes FormulaPatch Gram Diffs")
+    func minimalDenseReportDecodingAndFormulaPatchDiffs() throws {
+        let minimalJSON = """
+        {
+          "verdict": {
+            "summary": "75% hydration exceeds this 11.5% protein blend's ceiling across a 14h retard; drop to 71%.",
+            "viability": "viable_with_tweaks",
+            "math_checks_out": true,
+            "biggest_risk": "Over-extensible slack dough after 14h cold retard."
+          },
+          "benchmarks": [
+            {
+              "metric": "True Hydration",
+              "submitted_value": "75.0%",
+              "benchmark_range": "68% – 73%",
+              "reference_source": "Hamelman / T65",
+              "status": "caution",
+              "note": "High for 11.5% protein."
+            },
+            {
+              "metric": "Salt",
+              "submitted_value": "2.0%",
+              "benchmark_range": "1.8% – 2.2%",
+              "reference_source": "SFBI",
+              "status": "on_target",
+              "note": ""
+            }
+          ],
+          "recommendations": [
+            {
+              "priority": "high",
+              "category": "Hydration",
+              "title": "Drop hydration to 71% (710 g)",
+              "why_it_matters": "11.5% protein slacks out above 72% across a 14h retard.",
+              "actionable_alternative": "Reduce total water to 710.0 g (610.0 g net water).",
+              "formula_patch": {
+                "water_percent": 71.0,
+                "levain_percent": 16.0
+              }
+            }
+          ],
+          "revised_baking_steps": null
+        }
+        """
+
+        let report = try JSONDecoder().decode(RecipeAuditReport.self, from: Data(minimalJSON.utf8))
+        #expect(report.verdict.mathVerificationNote.isEmpty)
+        #expect(report.missingVariables.isEmpty)
+        #expect(report.benchmarks.count == 2)
+        #expect(report.benchmarks[1].note.isEmpty)
+
+        let baseInput = RecipeInput(flourGrams: 1000, waterPercent: 75, levainPercent: 20, saltPercent: 2.0)
+        let baseSolved = BakerMathSolver.solve(baseInput)
+        let patch = try #require(report.recommendations.first?.formulaPatch)
+        let diffs = patch.diffItems(currentInput: baseInput, currentSolved: baseSolved)
+        #expect(diffs.count == 2)
+        #expect(diffs[0].label == "Hydration")
+        #expect(diffs[0].before == "75% (750 g)")
+        #expect(diffs[0].after == "71% (710 g)")
+        #expect(diffs[1].label == "Levain")
+        #expect(diffs[1].before == "20% (200 g)")
+        #expect(diffs[1].after == "16% (160 g)")
+
+        // No-op patch matching baseline yields 0 diff items
+        let noOpDiffs = FormulaPatch(waterPercent: 75.0).diffItems(currentInput: baseInput, currentSolved: baseSolved)
+        #expect(noOpDiffs.isEmpty)
     }
 
     // MARK: - 5. End-to-End Mocked Networking (Interactions API v1)
