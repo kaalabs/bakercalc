@@ -349,7 +349,7 @@ public struct AgentToolDispatcher: Sendable {
         var allMatchTokens: [String] { classificationCodes + remainingTokens }
     }
 
-    /// Diacritic- and case-insensitive folding with common European ligature normalization
+    /// Diacritic- and case-insensitive folding with common ligature normalization
     /// (`Mühle` -> `muhle`, `Weißmehl` -> `weissmehl`, `Complète` -> `complete`, `Blé` -> `ble`, `Brød` -> `brod`).
     static func foldSearchText(_ raw: String) -> String {
         raw
@@ -369,7 +369,7 @@ public struct AgentToolDispatcher: Sendable {
             .filter { !$0.isEmpty }
     }
 
-    /// Extracts embedded European flour classification codes (e.g., `T110`, `Type 1050`, `Tipo 00`, `W700`)
+    /// Extracts embedded flour classification codes (e.g., `T110`, `Type 1050`, `Tipo 00`, `W700`)
     /// from either standalone or multi-word queries (`"french t110"`, `"organic type 65"`), leaving remaining keywords separate.
     static func parseFlourSearchQuery(_ raw: String) -> ParsedFlourQuery {
         let tokens = tokenizeSearchQuery(raw)
@@ -615,7 +615,7 @@ public struct AgentToolDispatcher: Sendable {
         return textMatchesFreeTokens(flourMilling.rawValue, query: target)
     }
 
-    /// Recognizes queries that are specifically a European flour classification code
+    /// Recognizes queries that are specifically a flour classification code
     /// (e.g. `T110`, `Type 110`, `T 65`, `Type 1050`, `Typ 550`, `Tipo 00`, `Tipo 1`, `W700`).
     static func isFlourClassificationQuery(_ raw: String) -> Bool {
         let trimmed = foldSearchText(raw)

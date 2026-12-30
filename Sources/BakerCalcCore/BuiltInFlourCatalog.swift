@@ -1,10 +1,10 @@
 import Foundation
 
-/// Curated catalog of well-known European quality flour mills and their documented baking properties
+/// Curated built-in catalog of quality flour mills and their documented baking properties
 /// across Italy, France, Germany, United Kingdom, Netherlands, Switzerland, Austria, Sweden, Denmark, and Spain.
-public enum EuropeanFlourCatalog {
+public enum BuiltInFlourCatalog {
 
-    /// Official mill websites for built-in European flour brands.
+    /// Official mill websites for built-in flour brands.
     public static let officialBrandURLs: [String: String] = [
         "Molino Caputo": "https://www.mulinocaputo.it",
         "Molino Quaglia (Petra)": "https://www.farinapetra.it",
@@ -273,7 +273,7 @@ public enum EuropeanFlourCatalog {
             plRatio: 0.60,
             waterAbsorptionPercent: 72,
             isOrganic: false,
-            recommendedUses: "Panettone, colomba, biga, strengthening low-protein European flours (10–30%)",
+            recommendedUses: "Panettone, colomba, biga, strengthening low-protein flours (10–30%)",
             notes: "Published range: 13.5–15% protein, W 390–420, P/L ~0.60 (±0.15). Heavy-duty gas retention for extreme fermentation times.",
             isBuiltIn: true
         ),
@@ -1466,7 +1466,7 @@ public enum EuropeanFlourCatalog {
         )
     ]
 
-    /// Distinct sorted list of European countries represented in the built-in catalog.
+    /// Distinct sorted list of countries represented in the built-in catalog.
     public static var countries: [String] {
         Array(Set(allFlours.map(\.country))).sorted()
     }

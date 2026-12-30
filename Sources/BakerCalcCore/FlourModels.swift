@@ -220,7 +220,9 @@ public struct FlourProfile: Identifiable, Codable, Equatable, Hashable, Sendable
         if !classification.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             specs.append("Type: \(classification)")
         }
-        specs.append("Country: \(country)")
+        if !country.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            specs.append("Country: \(country)")
+        }
         specs.append("Grain: \(grainType.rawValue)")
         if millingMethod != .unspecified {
             specs.append("Milling: \(millingMethod.rawValue)")

@@ -2069,7 +2069,7 @@ extension GeminiInteractionsClient {
             ? (existingBrandHint?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? existingBrandHint! : trimmedQuery)
             : decoded.millName
         let resolvedCountry = decoded.country.isEmpty
-            ? (existingCountryHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Europe")
+            ? (existingCountryHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
             : decoded.country
 
         // Deterministic zero-token post-processing: filter invalid & non-bread items, deduplicate variants

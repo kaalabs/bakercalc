@@ -227,7 +227,7 @@ public enum BreadStyleAIProfileRegistry {
             "Add a 20% toasted sunflower & flax seed soaker",
             "Scale for a 30×11×8 cm rye baking tin"
         ],
-        flourSearchStyleHint: "European rye & whole-grain flours (German Type 997/1150/1370/Roggenvollkorn, French Seigle T130/T170, Nordic whole rye, wheat Type 1050)."
+        flourSearchStyleHint: "Rye & whole-grain flours (German Type 997/1150/1370/Roggenvollkorn, French Seigle T130/T170, Nordic whole rye, dark/medium rye, wheat Type 1050)."
     )
 
     private static let bagelsProfile = BreadStyleAIProfile(

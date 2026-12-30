@@ -515,7 +515,7 @@ public actor DiskAgentWorkspaceGateway: AgentWorkspaceGateway {
         let beforeCount = flours.count
         flours = try flourStore.restoreBuiltInFlours(overwriteModifiedBuiltIns: overwriteModified)
         let diff = max(0, flours.count - beforeCount)
-        return AgentMutationOutcome(value: flours.count, summary: "Restored European catalog flours (+\(diff) entries)")
+        return AgentMutationOutcome(value: flours.count, summary: "Restored built-in catalog flours (+\(diff) entries)")
     }
 
     public func allRecipes() async -> [RecipePreset] { recipes }

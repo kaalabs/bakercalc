@@ -1217,7 +1217,9 @@ struct AIFlourWebSearchSheet: View {
                 // Metadata & spec pills
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 5) {
-                        pill(candidate.country, tint: .secondary)
+                        if !candidate.country.isEmpty {
+                            pill(candidate.country, tint: .secondary)
+                        }
                         pill(candidate.grainType.rawValue, tint: .searchTeal)
                         if candidate.millingMethod != .unspecified {
                             pill(candidate.millingMethod.rawValue, tint: .secondary)

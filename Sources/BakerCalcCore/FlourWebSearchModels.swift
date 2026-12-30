@@ -321,7 +321,8 @@ public struct DiscoveredFlourCandidate: Identifiable, Codable, Equatable, Sendab
         )
     }
 
-    /// Deterministically fills unambiguous statutory European ash % and whole-grain 100% extraction %
+    /// Deterministically fills unambiguous statutory ash % (e.g. T-codes, DIN Type codes, Tipo codes)
+    /// and whole-grain 100% extraction %
     /// when the model left those fields `null`, without ever overwriting an explicitly populated value.
     public func enrichedWithStatutorySpecs() -> DiscoveredFlourCandidate {
         let resolvedAsh = ashPercent ?? FlourWebSearchPromptBuilder.statutoryAshPercent(
@@ -372,7 +373,7 @@ public struct DiscoveredFlourCandidate: Identifiable, Codable, Equatable, Sendab
             id: existingID ?? UUID().uuidString,
             brand: brand,
             name: name,
-            country: country.isEmpty ? "Europe" : country,
+            country: country,
             classification: classification,
             grainType: grainType,
             millingMethod: millingMethod,
@@ -417,7 +418,7 @@ public struct DiscoveredFlourCandidate: Identifiable, Codable, Equatable, Sendab
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawBrand = (try? c.decodeIfPresent(String.self, forKey: .brand)) ?? ""
         let rawName = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-        let rawCountry = (try? c.decodeIfPresent(String.self, forKey: .country)) ?? "Europe"
+        let rawCountry = (try? c.decodeIfPresent(String.self, forKey: .country)) ?? ""
         let rawClass = (try? c.decodeIfPresent(String.self, forKey: .classification)) ?? ""
         let rawGrain = (try? c.decodeIfPresent(String.self, forKey: .grainType)) ?? "Wheat"
         let rawMilling = (try? c.decodeIfPresent(String.self, forKey: .millingMethod)) ?? "Unspecified"
@@ -757,7 +758,7 @@ public struct MillLineupCatalogResponse: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let rawMill = (try? c.decodeIfPresent(String.self, forKey: .millName)) ?? ""
-        let rawCountry = (try? c.decodeIfPresent(String.self, forKey: .country)) ?? "Europe"
+        let rawCountry = (try? c.decodeIfPresent(String.self, forKey: .country)) ?? ""
         let rawSummary = (try? c.decodeIfPresent(String.self, forKey: .summary)) ?? ""
         let rawMore = (try? c.decodeIfPresent(Bool.self, forKey: .hasMoreInCatalog)) ?? false
         let rawFlours = (try? c.decodeIfPresent([DiscoveredCatalogFlour].self, forKey: .flours)) ?? []
@@ -1216,11 +1217,11 @@ public enum FlourWebSearchPromptBuilder {
         return (base.isEmpty ? raw : base, inner.isEmpty ? nil : inner)
     }
 
-    /// Canonicalizes multi-token European flour type codes before token splitting so
+    /// Canonicalizes multi-token flour type codes before token splitting so
     /// "type 65", "Type-65", "T 65", and "T65" all map to "t65"; "Type 550"/"Typ 550" map to "type550";
     /// and "Tipo 00" maps to "tipo00".
     private static func canonicalizeTypeCodesInText(_ normalizedText: String) -> String {
-        // Fast path: every European flour type code contains at least one ASCII digit
+        // Fast path: every flour type code contains at least one ASCII digit
         guard normalizedText.utf8.contains(where: { $0 >= 48 && $0 <= 57 }) else {
             return normalizedText
         }
@@ -1232,7 +1233,7 @@ public enum FlourWebSearchPromptBuilder {
         return text
     }
 
-    /// Tokenizes a flour name into canonical root tokens (normalizing European type codes,
+    /// Tokenizes a flour name into canonical root tokens (normalizing flour type codes,
     /// decomposing Dutch/German compounds, and normalizing inflections/cross-language synonyms).
     public static func canonicalNameTokens(_ name: String) -> Set<String> {
         let normalized = canonicalizeTypeCodesInText(normalizeIdentity(name))
@@ -1338,8 +1339,8 @@ public enum FlourWebSearchPromptBuilder {
         return corroboratingMetrics > 0
     }
 
-    /// Semantic duplicate comparison between two flours (handles reversed word order, Dutch/European
-    /// inflections & compound words, European type-code notations like `Type 65` == `T65`, omitted
+    /// Semantic duplicate comparison between two flours (handles reversed word order, multilingual
+    /// inflections & compound words, flour type-code notations like `Type 65` == `T65`, omitted
     /// generic flour words like `Frans type 65` == `Franse tarwebloem type 65`, organic synonyms,
     /// product-page URL equality, and optional parenthetical subtitles while preserving genuinely
     /// distinct variants like organic vs. conventional, sifted vs. wholemeal, or red vs. black emmer).
@@ -1666,7 +1667,7 @@ public enum FlourWebSearchPromptBuilder {
         return false
     }
 
-    /// Derives exact statutory Ash % ONLY from explicit, legally defined European flour type codes
+    /// Derives exact statutory Ash % ONLY from explicit, legally defined flour type codes
     /// (French `T45`–`T170`, German/Austrian DIN `Type 405`–`Type 1740` / `W480`–`W1600` / `R500`–`R960`,
     /// Italian `Tipo 00` / `Tipo 0` / `Tipo 1` / `Tipo 2`). Never guesses for unlabeled flours.
     public static func statutoryAshPercent(
@@ -1981,7 +1982,7 @@ public enum FlourWebSearchPromptBuilder {
             return .millLineup
         }
 
-        // Single explicit European type code (without lineup words or multiple distinct codes) -> single flour
+        // Single explicit flour type code (without lineup words or multiple distinct codes) -> single flour
         let canonical = canonicalizeTypeCodesInText(norm)
         let tokens = canonical.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
         let typeCodes = extractTypeCodes(from: Set(tokens))
@@ -2070,7 +2071,7 @@ public enum FlourWebSearchPromptBuilder {
     public static let singleFlourSystemInstruction: String = """
     You are a milling-technology researcher extracting verified technical flour specifications for BakerCalc.
     1. Use Google Search first (native terms: `fiche technique`, `scheda tecnica`, `Spezifikation`, `W`, `P/L`, `ash`, `Fallzahl`, `wateropname`). Invoke URL Context on AT MOST 1 official mill/retailer spec page ONLY when search snippets lack Protein %, Ash %, or W.
-    2. Extract exact published metrics: Protein % (midpoint if range), Ash % (or exact statutory European type code conversion), Alveograph W & P/L (ONLY if published; null for rye/wholemeal or unpublished), Water Absorption %, Falling Number (s), Extraction % (100 for whole grain), Milling Method, and Organic flag.
+    2. Extract exact published metrics: Protein % (midpoint if range), Ash % (or exact statutory type code conversion), Alveograph W & P/L (ONLY if published; null for rye/wholemeal or unpublished), Water Absorption %, Falling Number (s), Extraction % (100 for whole grain), Milling Method, and Organic flag.
     3. Use ONLY the mill's official name and classification code — never invent foreign equivalents in `classification` (put equivalents in `notes`).
     4. Write `summary`, `recommended_uses`, and `notes` in concise original technical wording (never quote marketing copy). Populate `source_url` with the exact grounded `https://` URL.
     5. Return ONLY valid JSON matching the required schema.
@@ -2084,7 +2085,7 @@ public enum FlourWebSearchPromptBuilder {
     ### Stage 1 Research Protocol
     1. **Discard Non-Bread Flours Immediately:** Outside Single Flour mode, SKIP non-bread products (cake/pastry flours like *banketbloem*/*Zeeuwse bloem*/*T45 pâtissière*/*pasticceria*/*Kuchenmehl*, self-raising, pancake/waffle/cookie/cake/oliebollen mixes, breadcrumbs, starches, polenta, pasta-only/gnocchi, nut/rice/chickpea flours). Keep bread/pizza/focaccia wheat, T55–T150, Type 550–1600, wholemeal/*volkoren*, rye, spelt, emmer, einkorn, heritage wheat, bread semolina rimacinata, and savory *broodmix*.
     2. **Hunt Official Technical Sheets (Lean URL Budget):** Run targeted Google Search queries first (`fiche technique`, `alvéographe W P/L`, `scheda tecnica`, `Spezifikation`, `Fallzahl`, `taux de cendres`, `wateropname`, `steengemalen`/`sur meule`). Invoke URL Context selectively (AT MOST 2–3 official technical spec sheets or catalog tables) ONLY when snippets omit core numeric specs — skip generic storefront/category pages.
-    3. **Capture Metrics:** Protein % (midpoint if range), Ash % (published or statutory EU type code), W & P/L (published wheat only; `n/a` if unpublished/rye/wholemeal), Water Absorption %, Falling Number (s), Extraction % (100% whole grain), Milling Method (`Stone-Milled`/`Roller-Milled`/`Mixed`), Organic flag.
+    3. **Capture Metrics:** Protein % (midpoint if range), Ash % (published or statutory type code), W & P/L (published wheat only; `n/a` if unpublished/rye/wholemeal), Water Absorption %, Falling Number (s), Extraction % (100% whole grain), Milling Method (`Stone-Milled`/`Roller-Milled`/`Mixed`), Organic flag.
     4. **Accurate Naming & Exclusions:** Keep exact mill name/classification (never invent foreign type codes). Skip all flours in "Already in BakerCalc Flour Database" (including rewordings, `Type 65` vs `T65`, omitted/added generic words, organic synonyms, parentheticals) and gather up to 12 genuinely new bread flours.
     5. **Compact Fact Bullets Only (No Quoting):** Output one compact bullet per flour with discovered metrics, 1 short original technical phrase, and exact source URL. Never quote webpage copy.
     """
@@ -2095,7 +2096,7 @@ public enum FlourWebSearchPromptBuilder {
 
     ### Verification Rules
     1. **Bread-Baking Suitability Filter:** Outside Single Flour mode, discard non-bread items (cake/pastry/self-raising/pancake/dessert/pasta-only/polenta/starch/nut flours). Keep bread, pizza/focaccia, wholemeal, rye, spelt, emmer, einkorn, heritage wheat, bread semolina rimacinata, and savory bread mixes.
-    2. **Verify Specs:** Populate published Protein %, Ash % (or statutory EU type code), W & P/L (ONLY when verified in Stage 1 or follow-up search; null if unpublished or rye/wholemeal), Absorption %, Falling Number, Extraction % (100 for whole grain), Milling Method, and Organic flag. Keep mill's exact `classification` (no invented foreign equivalents).
+    2. **Verify Specs:** Populate published Protein %, Ash % (or statutory type code), W & P/L (ONLY when verified in Stage 1 or follow-up search; null if unpublished or rye/wholemeal), Absorption %, Falling Number, Extraction % (100 for whole grain), Milling Method, and Organic flag. Keep mill's exact `classification` (no invented foreign equivalents).
     3. **Strict Multilingual Deduplication (Max 12 New):** Exclude any flour listed in "Already in BakerCalc Flour Database" (including word-order, inflection, `Type 65`/`T65`, omitted generic words like `Frans type 65` vs `Franse tarwebloem type 65`, bio synonyms, or parenthetical variants). Set `has_more_new_flours` + `additional_new_flours_count` accurately.
     4. **Concise Original Wording & Grounded URL:** Write `summary`, `recommended_uses`, and `notes` in brief original technical wording (no copied webpage text). Set `source_url` to an exact retrieved `https://` URL or null. Return ONLY valid schema JSON.
     """
@@ -2337,7 +2338,7 @@ public enum FlourWebSearchPromptBuilder {
         ### Targeted Deep Research Protocol
         1. **Research ONLY the Selected Flours:** The user has explicitly chosen the exact flour products listed in the prompt. Research ONLY those listed flours — do NOT invent, substitute, or append other unselected flours from the mill, and do NOT discard any user-selected flour as non-bread.
         2. **Hunt Official Technical Sheets:** Run targeted Google Search queries (`fiche technique`, `alvéographe W P/L`, `scheda tecnica`, `Spezifikation`, `Fallzahl`, `taux de cendres`, `wateropname`, `steengemalen`/`sur meule`) and leverage any provided Hint URLs. Invoke URL Context selectively (AT MOST \(clampedBudget) official technical spec sheets or product pages) when search snippets omit core numeric specs.
-        3. **Capture Verified Metrics:** Protein % (midpoint if range), Ash % (published or exact statutory EU type code), Alveograph W & P/L (published wheat only; `n/a` if unpublished/rye/wholemeal), Water Absorption %, Falling Number (s), Extraction % (100% whole grain), Milling Method (`Stone-Milled`/`Roller-Milled`/`Mixed`), and Organic flag matching the requested variant.
+        3. **Capture Verified Metrics:** Protein % (midpoint if range), Ash % (published or exact statutory type code), Alveograph W & P/L (published wheat only; `n/a` if unpublished/rye/wholemeal), Water Absorption %, Falling Number (s), Extraction % (100% whole grain), Milling Method (`Stone-Milled`/`Roller-Milled`/`Mixed`), and Organic flag matching the requested variant.
         4. **Exact Naming:** Keep the mill's exact product name and official classification code — never fabricate foreign type codes in `classification` (functional equivalents belong only in notes).
         5. **Compact Fact Bullets Only (No Quoting):** Output one compact bullet per selected flour with discovered metrics, 1 short original technical phrase, and exact grounded source URL. Never quote webpage copy.
         """
@@ -2349,7 +2350,7 @@ public enum FlourWebSearchPromptBuilder {
 
     ### Targeted Verification Rules
     1. **Strict 1-to-1 Scope:** Output entries ONLY for the flours listed in "Selected Flours to Research". Do NOT add extra unselected flours from the mill, and do NOT discard any user-selected flour as non-bread or already-owned.
-    2. **Verify Specs:** Populate published Protein %, Ash % (or exact statutory EU type code), W & P/L (ONLY when verified in Stage 1 or follow-up search; `null` if unpublished or rye/wholemeal), Water Absorption %, Falling Number, Extraction % (100 for whole grain), Milling Method, and Organic flag. Keep the mill's exact `classification` (never invent foreign equivalents).
+    2. **Verify Specs:** Populate published Protein %, Ash % (or exact statutory type code), W & P/L (ONLY when verified in Stage 1 or follow-up search; `null` if unpublished or rye/wholemeal), Water Absorption %, Falling Number, Extraction % (100 for whole grain), Milling Method, and Organic flag. Keep the mill's exact `classification` (never invent foreign equivalents).
     3. **Concise Original Wording & Grounded URL:** Write `summary`, `recommended_uses`, and `notes` in brief original technical wording (no copied webpage text). Set `source_url` to an exact retrieved `https://` URL or `null`. Set `"has_more_new_flours": false` and `"additional_new_flours_count": null`. Return ONLY valid schema JSON.
     """
 

@@ -60,7 +60,7 @@ struct RecipeFlourBlendCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("No database flour selected")
                             .font(.callout.weight(.medium))
-                        Text("Pick European or custom flours so BakerCalc computes per-flour weights and shares exact W, P/L, protein & ash specs with AI.")
+                        Text("Pick built-in or custom flours so BakerCalc computes per-flour weights and shares exact W, P/L, protein & ash specs with AI.")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -436,11 +436,13 @@ struct FlourQuickPickerPopover: View {
                                         }
                                     }
                                     HStack(spacing: 5) {
-                                        Text(flour.country)
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(Color.blendAmber)
+                                        if !flour.country.isEmpty {
+                                            Text(flour.country)
+                                                .font(.caption2.weight(.medium))
+                                                .foregroundStyle(Color.blendAmber)
+                                        }
                                         if !flour.compactSpecSummary.isEmpty {
-                                            Text("· \(flour.compactSpecSummary)")
+                                            Text(flour.country.isEmpty ? flour.compactSpecSummary : "· \(flour.compactSpecSummary)")
                                                 .font(.caption2.monospacedDigit())
                                                 .foregroundStyle(.secondary)
                                                 .lineLimit(1)
@@ -542,9 +544,11 @@ struct FlourBlendAnalysisCard: View {
                                     .background(Color.blendAmber.opacity(0.14), in: Capsule())
                                     .foregroundStyle(Color.blendAmber)
                             }
-                            Text(flour.country)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                            if !flour.country.isEmpty {
+                                Text(flour.country)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         if !flour.compactSpecSummary.isEmpty {
                             Text(flour.compactSpecSummary)

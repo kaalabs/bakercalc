@@ -164,14 +164,14 @@ public enum AgentToolCatalog {
         case Name.maintainFlourDatabase:
             let action = call.arguments["action"]?.trimmedStringValue?.lowercased() ?? "find_duplicates"
             if action == "merge_duplicate" { return "Merging duplicate flours" }
-            if action == "restore_builtins" { return "Restoring built-in European flours" }
+            if action == "restore_builtins" { return "Restoring built-in flours" }
             return "Scanning Flour DB for duplicates"
         case Name.findDuplicateFlours:
             return "Scanning Flour DB for duplicates"
         case Name.mergeDuplicateFlours:
             return "Merging duplicate flours"
         case Name.restoreBuiltInFlours:
-            return "Restoring built-in European flours"
+            return "Restoring built-in flours"
         case Name.listRecipes:
             if call.arguments["id"]?.trimmedStringValue != nil { return "Reading saved recipe" }
             return "Listing saved recipes"
@@ -324,7 +324,7 @@ public enum AgentToolCatalog {
             ),
             fn(
                 name: Name.maintainFlourDatabase,
-                description: "Flour Database maintenance: scan for semantic duplicates (read-only), merge a duplicate pair (remaps recipes), or restore built-in European catalog flours.",
+                description: "Flour Database maintenance: scan for semantic duplicates (read-only), merge a duplicate pair (remaps recipes), or restore built-in catalog flours.",
                 properties: [
                     "action": ["type": "string", "enum": ["find_duplicates", "merge_duplicate", "restore_builtins"]],
                     "keep_id": prop("string", "For merge_duplicate: flour ID to keep."),

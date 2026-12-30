@@ -131,7 +131,7 @@ public final class RecipeViewModel {
         do {
             self.flourDatabase = try flourStore.loadFlours()
         } catch {
-            self.flourDatabase = EuropeanFlourCatalog.allFlours
+            self.flourDatabase = BuiltInFlourCatalog.allFlours
             self.flourStoreError = "Couldn't load flour database: \(error.localizedDescription)"
         }
 

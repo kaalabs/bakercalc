@@ -205,7 +205,7 @@ public final class FlourEditorDraft: Identifiable {
             id: id,
             brand: trimmedBrand,
             name: trimmedName,
-            country: finalCountry.isEmpty ? "Europe" : finalCountry,
+            country: finalCountry,
             classification: classification,
             grainType: grainType,
             millingMethod: millingMethod,

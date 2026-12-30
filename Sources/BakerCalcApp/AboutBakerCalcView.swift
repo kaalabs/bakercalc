@@ -316,7 +316,7 @@ struct AboutBakerCalcView: View {
     }
 
     private var catalogSummary: CatalogOriginSummary {
-        CatalogOriginSummary.compute(from: EuropeanFlourCatalog.allFlours)
+        CatalogOriginSummary.compute(from: BuiltInFlourCatalog.allFlours)
     }
 
     var body: some View {
@@ -669,7 +669,7 @@ struct AboutBakerCalcView: View {
                         percent: "20.0%",
                         barFraction: 0.32,
                         barColor: palette.amber,
-                        ingredient: "European Mill Heritage",
+                        ingredient: "Artisan Mill Heritage",
                         detail: "\(summary.totalFlours) flours · \(summary.millCount) renowned mills · \(summary.countryCount) nations"
                     )
                     formulaRow(
@@ -804,7 +804,7 @@ struct AboutBakerCalcView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.cardBorder, lineWidth: 1))
     }
 
-    // MARK: - Tab 2: Craft & European Mill Heritage
+    // MARK: - Tab 2: Craft & Mill Heritage
 
     private var craftTabContent: some View {
         let summary = catalogSummary
@@ -838,14 +838,14 @@ struct AboutBakerCalcView: View {
             .background(palette.cardBackground, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.cardBorder, lineWidth: 1))
 
-            // European Mill Provenance Grid
+            // Built-in Mill Provenance Grid
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     HStack(spacing: 6) {
-                        Image(systemName: "globe.europe.africa.fill")
+                        Image(systemName: "globe")
                             .font(.system(size: 11))
                             .foregroundStyle(palette.teal)
-                        Text("BUILT-IN EUROPEAN MILL PROVENANCE")
+                        Text("BUILT-IN MILL PROVENANCE")
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.8)
                             .foregroundStyle(.secondary)
@@ -1494,7 +1494,7 @@ private struct ArtisanBouleEmblem: View {
     }
 }
 
-// MARK: - Dynamic European Flour Catalog Summary
+// MARK: - Dynamic Built-in Flour Catalog Summary
 
 private struct CatalogOriginSummary {
     struct CountryEntry: Identifiable {
@@ -1513,7 +1513,10 @@ private struct CatalogOriginSummary {
         let brands = Set(flours.map(\.brand))
         var byCountry: [String: Int] = [:]
         for flour in flours {
-            byCountry[flour.country, default: 0] += 1
+            let trimmedCountry = flour.country.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedCountry.isEmpty {
+                byCountry[trimmedCountry, default: 0] += 1
+            }
         }
         let sortedCountries = byCountry
             .map { CountryEntry(name: $0.key, flag: flagEmoji(for: $0.key), flourCount: $0.value) }

@@ -1066,7 +1066,7 @@ struct BestFitRoutingTests {
         #expect(result.skippedNonBreadCount == 2) // 1 local (Pannenkoekenmeel) + 1 Decision 2 (Fijne Special Bloem)
     }
 
-    @Test("Statutory Spec Enricher Fills European Type Ash % and Whole-Grain Extraction % Without Overwriting Spec-Sheet Values")
+    @Test("Statutory Spec Enricher Fills Statutory Type Ash % and Whole-Grain Extraction % Without Overwriting Spec-Sheet Values")
     func statutorySpecEnrichmentAndStage2SearchTool() throws {
         // 1. Stage 2 verification request includes google_search for filling missing published specs
         let verifyBody = GeminiInteractionsClient.makeFlourVerificationRequestBody(
@@ -1180,7 +1180,7 @@ struct BestFitRoutingTests {
         let matchedByCandidateBrand = FlourWebSearchPromptBuilder.relevantExistingFlours(
             for: "French baguette flour",
             candidateBrands: ["Zuidmolen"],
-            in: [existingFrans65] + EuropeanFlourCatalog.allFlours
+            in: [existingFrans65] + BuiltInFlourCatalog.allFlours
         )
         #expect(matchedByCandidateBrand.contains(where: { $0.id == "zuidmolen-frans-65" }))
 
@@ -1364,7 +1364,7 @@ struct BestFitRoutingTests {
 
     @Test("Flour Optimizations: Zero DB Dump on Unknown Mill, Local Scope Classifier, Clear Bread & Unmeasurable W Helpers")
     func flourTokenEfficiencyHelpers() {
-        let catalog = EuropeanFlourCatalog.allFlours
+        let catalog = BuiltInFlourCatalog.allFlours
 
         // 1. Unknown new mill must return [] instead of dumping all 81 built-in flours!
         let unknownExcluded = FlourWebSearchPromptBuilder.relevantExistingFlours(

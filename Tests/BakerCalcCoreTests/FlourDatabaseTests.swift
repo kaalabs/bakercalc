@@ -11,9 +11,9 @@ struct FlourDatabaseTests {
             .appendingPathComponent("flour-database.json", isDirectory: false)
     }
 
-    @Test("European Flour Catalog contains diverse, well-formed European quality mills with unique IDs")
-    func europeanCatalogIntegrity() {
-        let flours = EuropeanFlourCatalog.allFlours
+    @Test("Built-in Flour Catalog contains diverse, well-formed quality mills with unique IDs")
+    func builtInCatalogIntegrity() {
+        let flours = BuiltInFlourCatalog.allFlours
         #expect(flours.count >= 30)
 
         let ids = Set(flours.map(\.id))
@@ -51,9 +51,9 @@ struct FlourDatabaseTests {
 
         let store = FlourDatabaseStore(fileURL: url)
 
-        // 1. First load auto-seeds built-in European catalog and writes JSON file
+        // 1. First load auto-seeds built-in catalog and writes JSON file
         let initial = try store.loadFlours()
-        #expect(initial.count == EuropeanFlourCatalog.allFlours.count)
+        #expect(initial.count == BuiltInFlourCatalog.allFlours.count)
         #expect(FileManager.default.fileExists(atPath: url.path))
 
         // 2. Add a custom flour
@@ -108,13 +108,13 @@ struct FlourDatabaseTests {
         // 7. Delete custom flour
         let afterDeleteCustom = try store.delete(id: "custom-local-t75")
         #expect(!afterDeleteCustom.contains(where: { $0.id == "custom-local-t75" }))
-        #expect(afterDeleteCustom.count == EuropeanFlourCatalog.allFlours.count)
+        #expect(afterDeleteCustom.count == BuiltInFlourCatalog.allFlours.count)
     }
 
     @Test("FlourBlendMetrics computes weighted protein, W, ash, absorption, and per-flour gram weights")
     func blendMetricsWeightedCalculations() throws {
-        let t65 = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "foricher-bagatelle-t65" }))
-        let rye = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "shipton-organic-dark-rye" }))
+        let t65 = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "foricher-bagatelle-t65" }))
+        let rye = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "shipton-organic-dark-rye" }))
 
         let components = [
             RecipeFlourComponent(flour: t65, percentage: 80),
@@ -170,8 +170,8 @@ struct FlourDatabaseTests {
         #expect(decodedLegacy.hasFlourInfo == true)
 
         // Round-trip a recipe with database flours through SavedRecipeStore
-        let caputo = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "caputo-cuoco-rosso-00" }))
-        let petra9 = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "petra-9" }))
+        let caputo = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "caputo-cuoco-rosso-00" }))
+        let petra9 = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "petra-9" }))
 
         let ctx = BakingContext(
             flourBlend: [
@@ -207,8 +207,8 @@ struct FlourDatabaseTests {
 
     @Test("AI Recipe Audit and Baker Consultant Chat prompts inject exact Flour Database technical specs")
     func aiPromptsInjectFlourDatabaseProperties() throws {
-        let t65 = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "foricher-bagatelle-t65" }))
-        let wholemeal = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "shipton-organic-wholemeal" }))
+        let t65 = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "foricher-bagatelle-t65" }))
+        let wholemeal = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "shipton-organic-wholemeal" }))
 
         let input = RecipeInput(
             inputBasis: .totalFormula,
@@ -275,7 +275,7 @@ struct FlourDatabaseTests {
 
     @Test("Minoterie Girardeau L'Émilie Type 65 and full moulin range are included and auto-merge into existing stores")
     func minoterieGirardeauCatalogAndAutoMerge() throws {
-        let girardeau = EuropeanFlourCatalog.allFlours.filter { $0.brand == "Minoterie Girardeau" }
+        let girardeau = BuiltInFlourCatalog.allFlours.filter { $0.brand == "Minoterie Girardeau" }
         #expect(girardeau.count == 15)
 
         let emilie = try #require(girardeau.first(where: { $0.id == "girardeau-emilie-t65" }))
@@ -308,13 +308,13 @@ struct FlourDatabaseTests {
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let store = FlourDatabaseStore(fileURL: url)
 
-        let legacyFlours = EuropeanFlourCatalog.allFlours.filter { $0.brand != "Minoterie Girardeau" }
+        let legacyFlours = BuiltInFlourCatalog.allFlours.filter { $0.brand != "Minoterie Girardeau" }
         try store.saveFlours(legacyFlours)
 
         // Loading upgrades the store with the 15 new Minoterie Girardeau flours automatically
         let upgraded = try store.loadFlours()
         #expect(upgraded.contains(where: { $0.id == "girardeau-emilie-t65" }))
-        #expect(upgraded.count == EuropeanFlourCatalog.allFlours.count)
+        #expect(upgraded.count == BuiltInFlourCatalog.allFlours.count)
 
         // Deleting a flour after upgrade stays deleted on subsequent loads
         try store.delete(id: "girardeau-ble-t55")
@@ -324,7 +324,7 @@ struct FlourDatabaseTests {
 
     @Test("Grutterij-Molen De Hoop (Oud-Zevenaar) complete Dutch windmill catalog is included")
     func grutterijMolenDeHoopOudZevenaarCatalog() throws {
-        let deHoop = EuropeanFlourCatalog.allFlours.filter {
+        let deHoop = BuiltInFlourCatalog.allFlours.filter {
             $0.brand == "Grutterij-Molen De Hoop (Oud-Zevenaar)"
         }
         #expect(deHoop.count == 27)
@@ -548,7 +548,7 @@ struct FlourDatabaseTests {
 
     @Test("Flour Web Search excludes already-stored flours in prompt and returns up to 12 new flours not yet in database")
     func flourWebSearchExcludesExistingAndCapsToTwelveNew() async throws {
-        let existingCatalog = EuropeanFlourCatalog.allFlours
+        let existingCatalog = BuiltInFlourCatalog.allFlours
 
         // 1. Prompt builder injects existing Molino Caputo flours as an exclusion list in millLineup/auto modes
         let lineupPrompt = FlourWebSearchPromptBuilder.buildUserPrompt(
@@ -646,7 +646,7 @@ struct FlourDatabaseTests {
         let brandVariant = "Molen \"De Hoop\" Oud-Zevenaar"
 
         // Built-in Biologische Speltbloem must NOT claim non-existent Type 630 in classification
-        let bioSpelt = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "dehoop-oz-bio-speltbloem" }))
+        let bioSpelt = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "dehoop-oz-bio-speltbloem" }))
         #expect(!bioSpelt.classification.contains("630"))
         #expect(bioSpelt.proteinPercent == 10.0)
 
@@ -705,7 +705,7 @@ struct FlourDatabaseTests {
                 grainType: .multigrain
             )
         }
-        largeDB.append(contentsOf: EuropeanFlourCatalog.allFlours)
+        largeDB.append(contentsOf: BuiltInFlourCatalog.allFlours)
 
         let excluded = FlourWebSearchPromptBuilder.relevantExistingFlours(
             for: "Grutterij-Molen De Hoop Oud-Zevenaar",
@@ -740,8 +740,8 @@ struct FlourDatabaseTests {
 
     @Test("FlourProfile persists sourceURL backwards-compatibly and AI Web Search populates grounded source_url")
     func flourSourceURLPersistenceAndGroundingFallback() throws {
-        // 1. Built-in European catalog flours have valid official sourceURLs
-        let caputo = try #require(EuropeanFlourCatalog.allFlours.first(where: { $0.id == "caputo-pizzeria-00" }))
+        // 1. Built-in catalog flours have valid official sourceURLs
+        let caputo = try #require(BuiltInFlourCatalog.allFlours.first(where: { $0.id == "caputo-pizzeria-00" }))
         #expect(caputo.sourceURL == "https://www.mulinocaputo.it")
         #expect(caputo.resolvedSourceURL?.host == "www.mulinocaputo.it")
 
@@ -955,8 +955,8 @@ struct FlourDatabaseTests {
         let dupPairs = FlourWebSearchPromptBuilder.findDuplicateFlours(in: [existingFrans65, duplicateFrans65])
         #expect(dupPairs.count == 1)
 
-        // Built-in EuropeanFlourCatalog MUST have zero false-positive duplicate pairs (including Girardeau's 4 T65 flours!)
-        let builtInFalsePositives = FlourWebSearchPromptBuilder.findDuplicateFlours(in: EuropeanFlourCatalog.allFlours)
+        // BuiltInFlourCatalog MUST have zero false-positive duplicate pairs (including Girardeau's 4 T65 flours!)
+        let builtInFalsePositives = FlourWebSearchPromptBuilder.findDuplicateFlours(in: BuiltInFlourCatalog.allFlours)
         #expect(builtInFalsePositives.isEmpty, "Unexpected built-in catalog duplicates: \(builtInFalsePositives.map { "\($0.keep.displayName) vs \($0.duplicate.displayName)" })")
     }
 

@@ -2,7 +2,7 @@ import Foundation
 
 /// Persists the Flour Brand Properties Database as pretty-printed JSON on disk.
 /// On first launch (when the file does not exist), automatically seeds the database with
-/// `EuropeanFlourCatalog.allFlours`. Users can freely add, modify, and delete any flour.
+/// `BuiltInFlourCatalog.allFlours`. Users can freely add, modify, and delete any flour.
 public struct FlourDatabaseStore: Sendable {
     public let fileURL: URL
 
@@ -60,11 +60,11 @@ public struct FlourDatabaseStore: Sendable {
     }
 
     /// Loads all flours from disk. If no database file exists yet, seeds with the built-in
-    /// European quality flour catalog and writes it to disk. When an existing database is loaded,
+    /// built-in quality flour catalog and writes it to disk. When an existing database is loaded,
     /// any newly added catalog flours that have never been seeded before are merged automatically
     /// while respecting any flours the user previously modified or deleted.
     public func loadFlours() throws -> [FlourProfile] {
-        let catalog = EuropeanFlourCatalog.allFlours
+        let catalog = BuiltInFlourCatalog.allFlours
         let allCatalogIDs = Set(catalog.map(\.id))
 
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
@@ -132,12 +132,12 @@ public struct FlourDatabaseStore: Sendable {
         return flours
     }
 
-    /// Restores missing built-in European flours (or resets all built-ins when `overwriteModifiedBuiltIns` is true)
+    /// Restores missing built-in flours (or resets all built-ins when `overwriteModifiedBuiltIns` is true)
     /// while preserving all user-created custom flours.
     @discardableResult
     public func restoreBuiltInFlours(overwriteModifiedBuiltIns: Bool = false) throws -> [FlourProfile] {
         var flours = (try? loadFlours()) ?? []
-        let catalog = EuropeanFlourCatalog.allFlours
+        let catalog = BuiltInFlourCatalog.allFlours
 
         for builtIn in catalog {
             if let existingIndex = flours.firstIndex(where: { $0.id == builtIn.id }) {

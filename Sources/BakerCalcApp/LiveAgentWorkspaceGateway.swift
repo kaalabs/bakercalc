@@ -141,10 +141,10 @@ public final class LiveAgentWorkspaceGateway: AgentWorkspaceGateway {
             throw agentError(recipeVM.flourStoreError ?? "Failed to restore built-in flours.")
         }
         let added = max(0, recipeVM.flourDatabase.count - beforeCount)
-        let token = undoJournal.record(turnGroupID: turnGroupID, label: "Restored European catalog flours") { [weak recipeVM] in
+        let token = undoJournal.record(turnGroupID: turnGroupID, label: "Restored built-in catalog flours") { [weak recipeVM] in
             try recipeVM?.restoreFloursSnapshot(prevFlours, activeBlend: prevBlend)
         }
-        return AgentMutationOutcome(value: recipeVM.flourDatabase.count, summary: "Restored European flours (+\(added) entries)", undoToken: token)
+        return AgentMutationOutcome(value: recipeVM.flourDatabase.count, summary: "Restored built-in flours (+\(added) entries)", undoToken: token)
     }
 
     // MARK: - Recipes Database & Active Workspace

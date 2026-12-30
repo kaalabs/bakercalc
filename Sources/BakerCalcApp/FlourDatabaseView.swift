@@ -190,23 +190,23 @@ struct FlourDatabaseSheet: View {
             }
         }
         .confirmationDialog(
-            "Reset Built-in European Flours?",
+            "Reset Built-in Flours?",
             isPresented: $bindableUI.showResetConfirm,
             titleVisibility: .visible
         ) {
             Button("Restore Missing Flours Only") {
                 if viewModel.restoreBuiltInFlours(overwriteModified: false) {
-                    ui.showToast("Restored missing built-in European flours")
+                    ui.showToast("Restored missing built-in flours")
                 }
             }
             Button("Reset All Built-in Flours to Defaults", role: .destructive) {
                 if viewModel.restoreBuiltInFlours(overwriteModified: true) {
-                    ui.showToast("Reset built-in European catalog (custom flours preserved)")
+                    ui.showToast("Reset built-in flour catalog (custom flours preserved)")
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Restore any deleted European catalog flours or reset modified built-in specs back to defaults. Your custom-added flours are always kept.")
+            Text("Restore any deleted built-in catalog flours or reset modified built-in specs back to defaults. Your custom-added flours are always kept.")
         }
         .confirmationDialog(
             "Remove Duplicate Flours?",
@@ -253,7 +253,7 @@ struct FlourDatabaseSheet: View {
                         .background(Color.flourAmber.opacity(0.14), in: Capsule())
                         .foregroundStyle(Color.flourAmber)
                 }
-                Text("European quality mills & custom flours — properties feed directly into BakerCalc formulas and AI analyses.")
+                Text("Curated quality mills & custom flours — properties feed directly into BakerCalc formulas and AI analyses.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -277,10 +277,10 @@ struct FlourDatabaseSheet: View {
 
                 Button {
                     if viewModel.restoreBuiltInFlours(overwriteModified: false) {
-                        ui.showToast("Restored any missing European flours")
+                        ui.showToast("Restored any missing built-in flours")
                     }
                 } label: {
-                    Label("Restore Missing European Flours", systemImage: "arrow.clockwise")
+                    Label("Restore Missing Built-in Flours", systemImage: "arrow.clockwise")
                 }
 
                 Button {
@@ -495,9 +495,11 @@ struct FlourDatabaseSheet: View {
                             .foregroundStyle(Color.flourTeal)
                     }
 
-                    Text(flour.country)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
+                    if !flour.country.isEmpty {
+                        Text(flour.country)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -639,7 +641,9 @@ struct FlourDatabaseSheet: View {
             }
 
             HStack(spacing: 6) {
-                badgePill(flour.country, icon: "globe.europe.africa", tint: .secondary)
+                if !flour.country.isEmpty {
+                    badgePill(flour.country, icon: "globe", tint: .secondary)
+                }
                 if !flour.classification.isEmpty {
                     badgePill(flour.classification, icon: "tag", tint: .flourAmber)
                 }
@@ -1008,7 +1012,7 @@ struct FlourEditorSheet: View {
                                 Text("Country")
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(.secondary)
-                                TextField("e.g. Italy, France, Germany", text: $draft.country)
+                                TextField("e.g. Italy, France, United States", text: $draft.country)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.callout)
                             }
@@ -1017,7 +1021,7 @@ struct FlourEditorSheet: View {
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 5) {
-                                ForEach(["Italy", "France", "Germany", "United Kingdom", "Netherlands", "Belgium", "Switzerland", "Austria", "Sweden", "Denmark", "Spain"], id: \.self) { c in
+                                ForEach(["Italy", "France", "Germany", "United Kingdom", "Netherlands", "Belgium", "Switzerland", "Austria", "Sweden", "Denmark", "Spain", "United States", "Canada", "Japan"], id: \.self) { c in
                                     Button(c) { draft.country = c }
                                         .buttonStyle(.plain)
                                         .font(.caption2)

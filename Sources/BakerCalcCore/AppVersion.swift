@@ -3,8 +3,8 @@ import Foundation
 /// Canonical version and GitHub release metadata for BakerCalc.
 /// Updated automatically by `scripts/bump-version.sh`.
 public enum AppVersion {
-    public static let current: String = "1.0.1"
-    public static let build: Int = 9
+    public static let current: String = "1.0.2"
+    public static let build: Int = 10
     public static let bundleIdentifier: String = "com.bakercalc.mac"
     public static let appName: String = "BakerCalc"
 

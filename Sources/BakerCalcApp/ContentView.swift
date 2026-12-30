@@ -218,7 +218,7 @@ struct ContentView: View {
                 } label: {
                     Label("Flour DB", systemImage: "leaf.circle")
                 }
-                .help("Browse, add, modify, or delete European & custom flours (⇧⌘F)")
+                .help("Browse, add, modify, or delete built-in & custom flours (⇧⌘F)")
 
                 Button {
                     bakeLogViewModel.openBrowser(forRecipeID: viewModel.activeRecipeID)

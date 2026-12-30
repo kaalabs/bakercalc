@@ -72,7 +72,7 @@ extension RecipeViewModel {
         }
     }
 
-    /// Restores missing built-in European flours (or resets all built-ins when `overwriteModified` is true).
+    /// Restores missing built-in flours (or resets all built-ins when `overwriteModified` is true).
     @discardableResult
     public func restoreBuiltInFlours(overwriteModified: Bool = false) -> Bool {
         do {
@@ -81,7 +81,7 @@ extension RecipeViewModel {
             syncActiveRecipeFloursWithDatabase()
             return true
         } catch {
-            flourStoreError = "Couldn't restore European flour catalog: \(error.localizedDescription)"
+            flourStoreError = "Couldn't restore built-in flour catalog: \(error.localizedDescription)"
             return false
         }
     }
