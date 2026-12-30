@@ -3,12 +3,13 @@ import Foundation
 /// Canonical version and GitHub release metadata for BakerCalc.
 /// Updated automatically by `scripts/bump-version.sh`.
 public enum AppVersion {
-    public static let current: String = "1.0.0"
-    public static let build: Int = 8
+    public static let current: String = "1.0.1"
+    public static let build: Int = 9
     public static let bundleIdentifier: String = "com.bakercalc.mac"
     public static let appName: String = "BakerCalc"
 
     public static let githubRepo: String = "kaalabs/bakercalc"
+    public static let githubRepoURL: String = "https://github.com/kaalabs/bakercalc"
     public static let githubReleasesAPIURL: String = "https://api.github.com/repos/kaalabs/bakercalc/releases?per_page=15"
     public static let githubReleasesBaseURL: String = "https://github.com/kaalabs/bakercalc/releases"
 

@@ -131,6 +131,15 @@ struct BakerCalcApp: App {
         .windowStyle(.titleBar)
         .defaultSize(width: 1440, height: 820)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About BakerCalc") {
+                    AboutWindowController.shared.show(
+                        recipeViewModel: viewModel,
+                        bakeLogViewModel: bakeLogViewModel,
+                        updateViewModel: updateViewModel
+                    )
+                }
+            }
             AppUpdateCommands(
                 updateViewModel: updateViewModel,
                 onOpenUpdateSettings: {
